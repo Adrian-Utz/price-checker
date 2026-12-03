@@ -32,9 +32,74 @@ def create_list(connection: sqlite3.Connection, name: str) -> int:
 def delete_list(connection: sqlite3.Connection, list_id: int) -> None:
 	"""Refuses a list that still has items, so removing a list can never silently delete price history."""
 	if connection.execute("SELECT 1 FROM products WHERE list_id = ? LIMIT 1", (list_id,)).fetchone():
-		raise ValueError("Remove or import the items out of this list before deleting it.")
+		raise ValueError("Move or remove the items from this list before deleting it.")
 	if connection.execute("DELETE FROM lists WHERE id = ?", (list_id,)).rowcount == 0:
 		raise ValueError("That list does not exist.")
+
+
+def transfer_products(connection: sqlite3.Connection, source_id: int, destination_id: int, product_ids: list[int], *, max_products: int, copy: bool) -> None:
+	"""Move or copy products and their histories, preserving their saved stores."""
+	connection.execute("BEGIN IMMEDIATE")
+	if source_id == destination_id:
+		raise ValueError("Choose a different destination list.")
+	if not product_ids:
+		raise ValueError(f"Select at least one item to {'copy' if copy else 'move'}.")
+	if len(product_ids) > max_products:
+		raise ValueError(f"A list can contain at most {max_products} items.")
+	if not connection.execute("SELECT 1 FROM lists WHERE id = ?", (source_id,)).fetchone():
+		raise ValueError("The source list does not exist.")
+	if not connection.execute("SELECT 1 FROM lists WHERE id = ?", (destination_id,)).fetchone():
+		raise ValueError("The destination list does not exist.")
+	placeholders = ",".join("?" for _ in product_ids)
+	products = connection.execute(
+		f"SELECT id, source, store_id FROM products WHERE list_id = ? AND id IN ({placeholders})",
+		[source_id, *product_ids],
+	).fetchall()
+	if len(products) != len(product_ids):
+		raise ValueError("One or more selected items are no longer in the source list.")
+	count = connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (destination_id,)).fetchone()[0]
+	if count + len(products) > max_products:
+		raise ValueError(f"The destination list cannot exceed {max_products} items.")
+	for product in products:
+		if not product["store_id"]:
+			continue
+		if connection.execute(
+			"SELECT 1 FROM stores WHERE list_id = ? AND retailer = ? AND store_id = ?",
+			(destination_id, product["source"], product["store_id"]),
+		).fetchone():
+			continue
+		store = connection.execute(
+			"SELECT * FROM stores WHERE list_id = ? AND retailer = ? AND store_id = ?",
+			(source_id, product["source"], product["store_id"]),
+		).fetchone()
+		if store is None:
+			raise ValueError(f"Saved store {product['store_id']} is missing from the source list. Add it before {'copying' if copy else 'moving'} the item.")
+		connection.execute(
+			"""INSERT INTO stores (list_id, retailer, store_id, name, location, zip_state, zipcode)
+			   VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(list_id, retailer, store_id) DO NOTHING""",
+			(destination_id, store["retailer"], store["store_id"], store["name"], store["location"], store["zip_state"], store["zipcode"]),
+		)
+	if copy:
+		for product in products:
+			cursor = connection.execute(
+				"""INSERT INTO products (url, title, source, store_id, price, bulk_price, bulk_quantity, currency, checked_at,
+					error, retailer_product_id, api_provider, user_id, list_id)
+				   SELECT url, title, source, store_id, price, bulk_price, bulk_quantity, currency, checked_at,
+					error, retailer_product_id, api_provider, user_id, ?
+				   FROM products WHERE id = ? AND list_id = ?""",
+				(destination_id, product["id"], source_id),
+			)
+			connection.execute(
+				"""INSERT INTO observations (product_id, price, bulk_price, currency, title, status, error, observed_at)
+				   SELECT ?, price, bulk_price, currency, title, status, error, observed_at
+				   FROM observations WHERE product_id = ?""",
+				(cursor.lastrowid, product["id"]),
+			)
+	else:
+		connection.execute(
+			f"UPDATE products SET list_id = ? WHERE list_id = ? AND id IN ({placeholders})",
+			[destination_id, source_id, *product_ids],
+		)
 
 
 def add_member(connection: sqlite3.Connection, list_id: int, user_id: int) -> None:
@@ -57,8 +122,11 @@ def all_lists(connection: sqlite3.Connection) -> list[dict]:
 			"SELECT u.id, u.username FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? ORDER BY u.username COLLATE NOCASE",
 			(row["id"],),
 		).fetchall()
-		count = connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (row["id"],)).fetchone()[0]
-		lists.append({"id": row["id"], "name": row["name"], "members": [dict(m) for m in members], "product_count": count})
+		products = connection.execute(
+			"SELECT id, title, url, source, store_id FROM products WHERE list_id = ? ORDER BY COALESCE(NULLIF(title, ''), url) COLLATE NOCASE, id",
+			(row["id"],),
+		).fetchall()
+		lists.append({"id": row["id"], "name": row["name"], "members": [dict(m) for m in members], "product_count": len(products), "products": products})
 	return lists
 
 

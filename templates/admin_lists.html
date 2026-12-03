@@ -11,16 +11,18 @@ Written by: AJ Utz
 {% block header_links %}
 <nav class="user-bar">
 	<a href="{{ url_for('index') }}">Watchlist</a>
+	{% if accounts_enabled %}
 	<a href="{{ url_for('admin_users') }}">Users</a>
-	<a href="{{ url_for('admin_schedules') }}">Schedules</a>
 	<a href="{{ url_for('account') }}">Account</a>
+	{% endif %}
+	<a href="{{ url_for('admin_schedules') }}">Schedules</a>
 </nav>
 {% endblock %}
 {% block content %}
 <section>
 	<h2>Lists</h2>
-	<p class="help">A list is a shared set of items. Every user on a list sees the same items, and a store or API change one of them makes shows for all of them. A user sees only the lists they are on. Only administrators add or remove items (up to {{ max_urls }} per list).</p>
-	{% if unassigned %}
+	{% if accounts_enabled %}<p class="help">A list is a shared set of items. Every user on a list sees the same items, and a store or API change one of them makes shows for all of them. A user sees only the lists they are on. Only administrators add or remove items (up to {{ max_urls }} per list).</p>{% endif %}
+	{% if accounts_enabled and unassigned %}
 	<p class="notice">Not on any list, so they see nothing yet: <strong>{{ unassigned | map(attribute='username') | join(', ') }}</strong></p>
 	{% endif %}
 </section>
@@ -30,7 +32,7 @@ Written by: AJ Utz
 		<h3>{{ list.name }}</h3>
 		<span class="muted">{{ list.product_count }} item{{ '' if list.product_count == 1 else 's' }}</span>
 	</div>
-	<div class="list-members">
+	{% if accounts_enabled %}<div class="list-members">
 		<span class="muted">Users on this list:</span>
 		{% for member in list.members %}
 		<form method="post" action="{{ url_for('admin_remove_list_member', list_id=list.id, user_id=member.id) }}" class="chip">
@@ -56,18 +58,52 @@ Written by: AJ Utz
 		<span class="muted">Everyone is already on this list.</span>
 		{% endif %}
 		{% if list.product_count %}
-		<span class="muted">Remove its items before deleting the list.</span>
+		<span class="muted">Move or remove its items before deleting the list.</span>
 		{% else %}
-		<form method="post" action="{{ url_for('admin_delete_list', list_id=list.id) }}" data-confirm="Delete the list {{ list.name }}?">
+		<form method="post" action="{{ url_for('admin_delete_list', list_id=list.id) }}" data-confirm="Delete {{ list.name }}? Its memberships, saved stores, and schedules will also be deleted.">
 			<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 			<button type="submit" class="remove">Delete list</button>
 		</form>
 		{% endif %}
 	</div>
+	{% endif %}
+	{% if list.products %}
+	<details class="list-editor">
+		<summary>Edit items</summary>
+		<form method="post" action="{{ url_for('admin_move_list_products', list_id=list.id) }}" class="move-items-form" data-source="{{ list.name }}">
+			<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+			<fieldset>
+				<legend>Select items</legend>
+				{% for product in list.products %}
+				<label class="move-item">
+					<input type="checkbox" name="product_ids" value="{{ product.id }}">
+					<span>{{ product.title or product.url }} <span class="muted">({{ product.source }}{% if product.store_id %}, store {{ product.store_id }}{% endif %}){% if product.title %}<br>{{ product.url }}{% endif %}</span></span>
+				</label>
+				{% endfor %}
+			</fieldset>
+			{% if accounts_enabled and lists | length > 1 %}
+			<label for="destination-{{ list.id }}">Destination list</label>
+			<select id="destination-{{ list.id }}" name="destination_id" required>
+				<option value="" disabled selected>Choose a list</option>
+				{% for destination in lists if destination.id != list.id %}
+				<option value="{{ destination.id }}" data-members="{{ destination.members | map(attribute='username') | join(', ') or 'nobody yet' }}">{{ destination.name }}</option>
+				{% endfor %}
+			</select>
+			<button type="submit">Move selected items</button>
+			<button type="submit" name="action" value="copy" formaction="{{ url_for('admin_copy_list_products', list_id=list.id) }}">Copy selected items</button>
+			<button type="submit" class="remove" name="action" value="delete" formaction="{{ url_for('admin_delete_list_products', list_id=list.id) }}" formnovalidate>Delete selected items</button>
+			<p class="help">Moved and copied items keep their price history. Destination members can see them; moving removes them from this list, while copying keeps the originals.</p>
+			{% elif accounts_enabled %}
+			<p class="muted">Create another list before moving or copying items.</p>
+			{% endif %}
+		</form>
+	</details>
+	{% endif %}
 </section>
 {% else %}
-<section><p class="muted">No lists yet. Create one below, then add users to it.</p></section>
+<section><p class="muted">{% if accounts_enabled %}No lists yet. Create one below, then add users to it.{% else %}No lists available.{% endif %}</p></section>
 {% endfor %}
+{% if accounts_enabled %}
 <section>
 	<h2>Create a list</h2>
 	<form method="post" action="{{ url_for('admin_create_list') }}">
@@ -76,4 +112,29 @@ Written by: AJ Utz
 		<button type="submit">Create list</button>
 	</form>
 </section>
+{% endif %}
+<script nonce="{{ csp_nonce }}">
+	document.addEventListener("submit", function (event) {
+		const form = event.target;
+		if (form.matches(".move-items-form")) {
+			const deleting = event.submitter && event.submitter.value === "delete";
+			const copying = event.submitter && event.submitter.value === "copy";
+			const count = form.querySelectorAll('input[name="product_ids"]:checked').length;
+			if (!count) {
+				event.preventDefault();
+				alert(`Select at least one item to ${deleting ? "delete" : copying ? "copy" : "move"}.`);
+				return;
+			}
+			if (deleting) {
+				if (!confirm(`Delete ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source}? Their entire price history will be permanently deleted.`)) { event.preventDefault(); }
+				return;
+			}
+			const destination = form.querySelector('select[name="destination_id"]').selectedOptions[0];
+			const message = `${copying ? "Copy" : "Move"} ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source} to ${destination.textContent}? Their price history ${copying ? "is copied too, and the originals remain" : "moves with them"}. Destination members: ${destination.dataset.members}.`;
+			if (!confirm(message)) { event.preventDefault(); }
+		} else if (form.dataset.confirm && !confirm(form.dataset.confirm)) {
+			event.preventDefault();
+		}
+	});
+</script>
 {% endblock %}

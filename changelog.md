@@ -223,3 +223,6 @@ Things to know
 
 # [v0.1.4](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.4)
 - Made a change to how errors interact with product data in the list. It no longer shows "Waiting for check" if a product already has a price listed in it's price data set. Fixed and updated the charting functions. Dates now show for every dot.
+
+# [v0.1.5](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.5)
+- Added a front end list editor that allows you to move, copy, and delete items in mass. Moved the delete key to the list tab and changed it so local mode has access to the editor as well. On LAN or online mode only Admins and sub-admins have access to the list page. Added copying selected items and their price history between lists.

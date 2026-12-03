@@ -12,7 +12,7 @@ It runs three ways:
 
 **Written by:** AJ Utz  
 **Written on:** 7/27/2026  
-**Last Update on:** 11/23/2026  
+**Last Update on:** 12/2/2026  
 **Latest Version:** 0.1.4
 
 ## Main Capabilities
@@ -85,6 +85,7 @@ There is also a systemd unit for running without Docker. See [docs/deployment.md
 - Sub-admins have administrator access, but can reset only regular users' passwords and their own. They cannot change another admin's or sub-admin's role, create admins, promote users to admin, or disable or delete admin accounts. They can still disable or delete users and other sub-admins.
 - Admins and sub-admins can use **Override my quota and cache rules** in the limits panel. It is saved per account and defaults to on. Turn it off to honor the daily scan, API budget, hourly re-check and cache limits; explicitly re-checking items still bypasses the cache and daily scan limit. The product limit always applies. Scheduled scans are independent of this setting.
 - Administrators open **Lists** to create shared lists and choose which users see each one. Everyone on a list sees the same items, so a store or API change by one member shows for all of them. Only administrators add, import or remove items; each member's re-checks count against their own API limits.
+- Admins and sub-admins can expand **Edit items** on a list to delete selected items and their price history, or move or copy selected items and their complete price history to another list. Copying leaves the originals in place. Duplicates remain separate, and missing saved stores are copied to the destination without changing existing destination stores. If a selected store is saved in neither list, add it before moving or copying. Moves and copies must fit the destination's item limit. Only empty lists can be deleted; deleting one also removes its memberships, saved stores and schedules. In local mode, use **Lists** to delete items.
 - Use **Filter watchlist by list** to show one assigned list or all assigned lists. Administrators select the destination under **Add to list** when tracking a product, including lists they are not assigned to; the watchlist itself only shows assigned lists. The filter does not restrict daily checks or exports.
 - Open **Schedules** to create, disable, enable, or delete multiple per-list scans (also available in local mode). Choose a future UTC start and a one-time, daily, weekly, or monthly recurrence; monthly runs skip months without that date. The app must be running at the scheduled minute: missed runs are not replayed. Local automatic tab-close shutdown stops the scheduler too.
 - Scheduled scans normally honor the cache and configured daily per-user and global API budgets, charged to the administrator who created the schedule. Force refresh bypasses both budgets and the cache but still counts calls; it can consume significant paid credits. Overlapping scans wait their turn. Runs are skipped if the creator is disabled or no longer an administrator. Deleting the creator or list deletes its schedules. The page shows the latest run status; check individual products for fetch errors. Disabling or deleting a schedule cancels queued runs but not running scans; queued work is lost if the server stops.
@@ -212,6 +213,7 @@ Only check pages where automated access is permitted by the site's terms and app
 - SerpApi has many other APIs that don't fit this project. Perhaps an offshoot program (social media analytics).
 - Password resets by email or security questions, and a forced password change after an admin reset.
 - Dev mode tools: fixture generator, parser validation panel, API health dashboard, dry-run mode.
+- Better list management. Front end list editor. Allow the user to move products to different lists.
 
 ### Implemented / Fixed
 

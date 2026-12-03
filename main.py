@@ -98,7 +98,7 @@ from utils.providers import (
 Main entry point into the program. This is a web application with a python backend. Used to keep track of certian items that the user selects.
 Made with Flask.
 
-Last Update: 11/25/2026
+Last Update: 11/30/2026
 Written on: 7/27/2026
 Written by: AJ Utz
 """
@@ -627,6 +627,7 @@ def scan_lock_for(user_id: int) -> threading.Lock:
 
 
 def list_scan_lock_for(list_id: int) -> threading.RLock:
+	"""Lock the list for a set amount of time."""
 	with list_schedule_locks_guard:
 		return list_schedule_locks.setdefault(list_id, threading.RLock())
 
@@ -875,8 +876,10 @@ def change_own_password():
 		try:
 			with connect() as connection:
 				verified = auth.authenticate(
-					connection, user["username"], request.form.get("current_password", ""),
-					max_failures=SETTINGS.login_max_failures, lockout_minutes=SETTINGS.login_lockout_minutes,
+					connection, user["username"], 
+					request.form.get("current_password", ""),
+					max_failures=SETTINGS.login_max_failures, 
+					lockout_minutes=SETTINGS.login_lockout_minutes,
 				)
 				if verified is None:
 					error = "The current password is incorrect."
@@ -992,6 +995,9 @@ def render_admin_lists(message: str | None = None, error: str | None = None, sta
 	"""Render the admin_lists page for list manipulation"""
 	with connect() as connection:
 		lists = shared_lists.all_lists(connection)
+		if SETTINGS.is_local:
+			visible_ids = {row["id"] for row in shared_lists.lists_for_user(connection, current_user_id())}
+			lists = [item for item in lists if item["id"] in visible_ids]
 		users = auth.list_users(connection)
 	for item in lists:
 		member_ids = {member["id"] for member in item["members"]}
@@ -999,7 +1005,8 @@ def render_admin_lists(message: str | None = None, error: str | None = None, sta
 	assigned = {member["id"] for item in lists for member in item["members"]}
 	unassigned = [user for user in users if user["id"] not in assigned and not user["disabled"]]
 	return render_template(
-		"admin_lists.html", csrf_token=session["csrf_token"], lists=lists, unassigned=unassigned, max_urls=MAX_URLS, message=message, error=error,
+		"admin_lists.html", csrf_token=session["csrf_token"], lists=lists, unassigned=unassigned, max_urls=MAX_URLS,
+		accounts_enabled=not SETTINGS.is_local, message=message, error=error,
 	), status
 
 
@@ -1018,7 +1025,6 @@ def list_action(action, success_message: str):
 @app.get("/admin/lists")
 def admin_lists():
 	"""Block non-admins from reaching the list manipulation page"""
-	require_accounts()
 	require_admin()
 	return render_admin_lists(message=request.args.get("message"))
 
@@ -1033,6 +1039,75 @@ def admin_create_list():
 def admin_delete_list(list_id: int):
 	"""Delete a list """
 	return list_action(lambda connection: shared_lists.delete_list(connection, list_id), "List deleted.")
+
+
+def valid_list_editor_id(value: str) -> bool:
+	return value.isascii() and value.isdigit() and len(value) <= 19 and int(value) <= 9223372036854775807
+
+
+def selected_list_product_ids(action: str) -> list[int]:
+	selected = request.form.getlist("product_ids")
+	if any(not valid_list_editor_id(value) for value in selected):
+		raise ValueError(f"Choose valid items to {action}.")
+	product_ids = sorted({int(value) for value in selected})
+	if not product_ids:
+		raise ValueError(f"Select at least one item to {action}.")
+	return product_ids
+
+
+def transfer_list_products(list_id: int, *, copy: bool):
+	action = "copy" if copy else "move"
+
+	def transfer(connection: sqlite3.Connection) -> None:
+		destination = request.form.get("destination_id", "")
+		if list_id > 9223372036854775807:
+			raise ValueError("Choose a valid source list.")
+		if not valid_list_editor_id(destination):
+			raise ValueError("Choose a valid destination list.")
+		destination_id = int(destination)
+		product_ids = selected_list_product_ids(action)
+		with ExitStack() as stack:
+			for lock_id in sorted({list_id, destination_id}):
+				stack.enter_context(list_scan_lock_for(lock_id))
+			shared_lists.transfer_products(connection, list_id, destination_id, product_ids, max_products=MAX_URLS, copy=copy)
+			connection.commit()
+
+	return list_action(transfer, f"Items {'copied' if copy else 'moved'} with their price history.")
+
+
+@app.post("/admin/lists/<int:list_id>/move")
+def admin_move_list_products(list_id: int):
+	return transfer_list_products(list_id, copy=False)
+
+
+@app.post("/admin/lists/<int:list_id>/copy")
+def admin_copy_list_products(list_id: int):
+	return transfer_list_products(list_id, copy=True)
+
+
+@app.post("/admin/lists/<int:list_id>/items/delete")
+def admin_delete_list_products(list_id: int):
+	require_admin()
+	if list_id > 9223372036854775807:
+		abort(404)
+	try:
+		product_ids = selected_list_product_ids("delete")
+	except ValueError as problem:
+		return render_admin_lists(error=str(problem), status=400)
+	with list_scan_lock_for(list_id):
+		with connect() as connection:
+			connection.execute("BEGIN IMMEDIATE")
+			if SETTINGS.is_local and not connection.execute(
+				"SELECT 1 FROM list_members WHERE list_id = ? AND user_id = ?", (list_id, current_user_id())
+			).fetchone():
+				abort(404, description="List was not found.")
+			result = connection.executemany(
+				"DELETE FROM products WHERE id = ? AND list_id = ?", ((product_id, list_id) for product_id in product_ids)
+			)
+			if result.rowcount != len(product_ids):
+				abort(404, description="One or more selected items were not found in this list.")
+	count = len(product_ids)
+	return redirect(url_for("admin_lists", message=f"Deleted {count} item{'s' if count != 1 else ''} and their price history."))
 
 
 @app.post("/admin/lists/<int:list_id>/members/add")

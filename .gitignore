@@ -22,3 +22,4 @@ certs/
 .DS_Store
 *.pem
 *.key
+var/

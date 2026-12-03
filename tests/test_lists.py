@@ -6,7 +6,7 @@ import pytest
 import main
 from utils import lists
 from utils.database import connect
-from utils.users import create_user
+from utils.users import create_user, local_user_id
 
 URL = "https://www.walmart.com/ip/shared-widget/1"
 
@@ -93,6 +93,343 @@ def test_a_list_with_items_cannot_be_deleted(team):
 	assert response.status_code == 400
 	with connect() as connection:
 		assert connection.execute("SELECT COUNT(*) FROM lists WHERE id = ?", (team.list_id,)).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("role", ["admin", "sub-admin"])
+def test_list_editor_deletes_selected_items_and_history_for_admins(team, role, monkeypatch):
+	with connect() as connection:
+		editor = create_user(connection, f"{role}-editor", "correct horse battery", role=role)
+		other = lists.create_list(connection, "Other")
+		lists.add_member(connection, team.list_id, team.ids["root"])
+		second = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/second', 'Walmart')", (team.list_id,)
+		).lastrowid
+		unselected = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/third', 'Walmart')", (team.list_id,)
+		).lastrowid
+		for product_id in (team.product, second, unselected):
+			connection.execute(
+				"INSERT INTO observations (product_id, price, status, observed_at) VALUES (?, 4.5, 'success', '2026-01-01')", (product_id,)
+			)
+	client = main.app.test_client()
+	with client.session_transaction() as session:
+		session.update(user_id=editor, sv=0, last_seen=int(time.time()))
+	page = client.get("/admin/lists").get_data(as_text=True)
+	assert "Edit items" in page
+	assert "Delete selected items" in page
+	assert f'name="product_ids" value="{team.product}"' in page
+	assert "entire price history will be permanently deleted" in page
+	assert f'formaction="/admin/lists/{team.list_id}/items/delete" formnovalidate' in page
+	assert f"/remove/{team.product}" not in team("root").get("/").get_data(as_text=True)
+	path = f"/admin/lists/{team.list_id}/items/delete"
+	selection = [str(team.product), str(second)]
+	assert team("alice").post(path, data={"product_ids": selection}).status_code == 403
+	assert client.post(f"/admin/lists/{other}/items/delete", data={"product_ids": selection}).status_code == 404
+	monkeypatch.setitem(main.app.config, "CSRF_ENABLED", True)
+	assert client.post(path, data={"product_ids": selection}).status_code == 400
+	with client.session_transaction() as session:
+		token = session["csrf_token"]
+	response = client.post(path, data={"csrf_token": token, "product_ids": selection}, follow_redirects=True)
+	assert response.status_code == 200
+	assert "Deleted 2 items and their price history." in response.get_data(as_text=True)
+	with connect() as connection:
+		for product_id in (team.product, second):
+			assert connection.execute("SELECT COUNT(*) FROM products WHERE id = ?", (product_id,)).fetchone()[0] == 0
+			assert connection.execute("SELECT COUNT(*) FROM observations WHERE product_id = ?", (product_id,)).fetchone()[0] == 0
+		assert connection.execute("SELECT COUNT(*) FROM observations WHERE product_id = ?", (unselected,)).fetchone()[0] == 1
+	assert client.post(path, data={"csrf_token": token, "product_ids": selection}).status_code == 404
+
+
+def test_bulk_delete_rejects_empty_invalid_or_stale_selection_atomically(team):
+	with connect() as connection:
+		other = lists.create_list(connection, "Other")
+		other_product = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/other', 'Walmart')", (other,)
+		).lastrowid
+	path = f"/admin/lists/{team.list_id}/items/delete"
+	client = team("root")
+	for data in ({}, {"product_ids": "invalid"}, {"product_ids": "9223372036854775808"}):
+		assert client.post(path, data=data).status_code == 400
+	response = client.post(path, data={"product_ids": [str(team.product), str(other_product)]})
+	assert response.status_code == 404
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE id IN (?, ?)", (team.product, other_product)).fetchone()[0] == 2
+
+
+def test_local_list_editor_deletes_only_items_on_local_lists(monkeypatch):
+	monkeypatch.setattr(main, "SETTINGS", dataclasses.replace(main.SETTINGS, mode="local", auto_shutdown=False))
+	monkeypatch.setattr(main, "auto_server_shutdown", False)
+	with connect() as connection:
+		owner = local_user_id(connection)
+		personal = lists.ensure_personal_list(connection, owner)
+		product = connection.execute(
+			"INSERT INTO products (list_id, user_id, url, source) VALUES (?, ?, ?, 'Walmart')", (personal, owner, URL)
+		).lastrowid
+		other = lists.create_list(connection, "Not local")
+		other_product = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/hidden', 'Walmart')", (other,)
+		).lastrowid
+	client = main.app.test_client()
+	main_page = client.get("/").get_data(as_text=True)
+	assert 'href="/admin/lists"' in main_page
+	assert f"/remove/{product}" not in main_page
+	page = client.get("/admin/lists").get_data(as_text=True)
+	assert f'formaction="/admin/lists/{personal}/items/delete" formnovalidate' in page
+	assert f'name="product_ids" value="{product}"' in page
+	assert "Not local" not in page
+	assert "Create a list" not in page
+	assert client.post(f"/admin/lists/{other}/items/delete", data={"product_ids": str(other_product)}).status_code == 404
+	assert client.post(f"/admin/lists/{personal}/items/delete", data={"product_ids": str(product)}).status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE id = ?", (product,)).fetchone()[0] == 0
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE id = ?", (other_product,)).fetchone()[0] == 1
+
+
+def test_sub_admin_moves_products_with_history_and_stores(team):
+	with connect() as connection:
+		sub_admin = create_user(connection, "sub-admin", "correct horse battery", role="sub-admin")
+		destination = lists.create_list(connection, "Garage")
+		lists.add_member(connection, destination, team.ids["carol"])
+		connection.execute("UPDATE products SET title = 'Widget', store_id = '4638' WHERE id = ?", (team.product,))
+		connection.execute(
+			"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '4638', 'Original', 'Town')",
+			(team.list_id,),
+		)
+		duplicate = connection.execute(
+			"INSERT INTO products (list_id, url, source, store_id) VALUES (?, ?, 'Walmart', '4638')", (destination, URL)
+		).lastrowid
+		connection.execute(
+			"INSERT INTO observations (product_id, price, status, observed_at) VALUES (?, 4.5, 'success', '2026-01-01')", (team.product,)
+		)
+	client = main.app.test_client()
+	with client.session_transaction() as session:
+		session.update(user_id=sub_admin, sv=0, last_seen=int(time.time()))
+	page = client.get("/admin/lists").get_data(as_text=True)
+	assert "Widget" in page and "Move selected items" in page
+	assert 'data-members="carol"' in page
+	assert team("alice").post(
+		f"/admin/lists/{team.list_id}/move", data={"destination_id": str(destination), "product_ids": str(team.product)}
+	).status_code == 403
+	response = client.post(
+		f"/admin/lists/{team.list_id}/move", data={"destination_id": str(destination), "product_ids": str(team.product)}, follow_redirects=True
+	)
+	assert response.status_code == 200
+	assert "Items moved with their price history." in response.get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT list_id FROM products WHERE id = ?", (team.product,)).fetchone()[0] == destination
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE id IN (?, ?)", (team.product, duplicate)).fetchone()[0] == 2
+		assert connection.execute("SELECT price FROM observations WHERE product_id = ?", (team.product,)).fetchone()[0] == 4.5
+		assert tuple(connection.execute("SELECT name, location FROM stores WHERE list_id = ?", (destination,)).fetchone()) == ("Original", "Town")
+	assert "Widget" not in team("alice").get("/").get_data(as_text=True)
+	assert "Widget" in team("carol").get("/").get_data(as_text=True)
+
+
+def test_sub_admin_copies_items_and_full_history_without_changing_originals(team):
+	with connect() as connection:
+		sub_admin = create_user(connection, "sub-admin", "correct horse battery", role="sub-admin")
+		destination = lists.create_list(connection, "Garage")
+		lists.add_member(connection, destination, team.ids["carol"])
+		connection.execute(
+			"""UPDATE products SET title = 'Widget', store_id = '4638', price = 3.5, bulk_price = 3.0,
+			   bulk_quantity = 2, currency = 'USD', checked_at = '2026-01-02', error = 'old error',
+			   retailer_product_id = '123', api_provider = 'serpapi' WHERE id = ?""", (team.product,)
+		)
+		connection.execute(
+			"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '4638', 'Original', 'Town')",
+			(team.list_id,),
+		)
+		connection.execute(
+			"INSERT INTO products (list_id, url, source, store_id) VALUES (?, ?, 'Walmart', '4638')", (destination, URL)
+		)
+		second = connection.execute(
+			"INSERT INTO products (list_id, url, title, source) VALUES (?, 'https://example.com/second', 'Second', 'Walmart')",
+			(team.list_id,),
+		).lastrowid
+		connection.executemany(
+			"""INSERT INTO observations (product_id, price, bulk_price, currency, title, status, error, observed_at)
+			   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+			[(team.product, 3.5, 3.0, "USD", "Old title", "success", None, "2026-01-01"),
+			 (team.product, None, None, None, "Failed", "error", "Unavailable", "2026-01-02")],
+		)
+	client = main.app.test_client()
+	with client.session_transaction() as session:
+		session.update(user_id=sub_admin, sv=0, last_seen=int(time.time()))
+	page = client.get("/admin/lists").get_data(as_text=True)
+	assert f'formaction="/admin/lists/{team.list_id}/copy"' in page
+	assert "Copy selected items" in page
+	data = {"destination_id": str(destination), "product_ids": [str(team.product), str(second)]}
+	assert team("alice").post(f"/admin/lists/{team.list_id}/copy", data=data).status_code == 403
+	response = client.post(f"/admin/lists/{team.list_id}/copy", data=data, follow_redirects=True)
+	assert response.status_code == 200
+	assert "Items copied with their price history." in response.get_data(as_text=True)
+	with connect() as connection:
+		original = dict(connection.execute("SELECT * FROM products WHERE id = ?", (team.product,)).fetchone())
+		copies = connection.execute("SELECT * FROM products WHERE list_id = ? AND url = ? ORDER BY id", (destination, URL)).fetchall()
+		assert len(copies) == 2
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ? AND title = 'Second'", (destination,)).fetchone()[0] == 1
+		assert connection.execute("SELECT list_id FROM products WHERE id = ?", (second,)).fetchone()[0] == team.list_id
+		copied = dict(copies[-1])
+		assert copied.pop("id") != original.pop("id")
+		assert copied.pop("list_id") == destination
+		assert original.pop("list_id") == team.list_id
+		assert copied == original
+		copied_id = copies[-1]["id"]
+		fields = "price, bulk_price, currency, title, status, error, observed_at"
+		original_history = [tuple(row) for row in connection.execute(f"SELECT {fields} FROM observations WHERE product_id = ? ORDER BY id", (team.product,))]
+		copied_history = [tuple(row) for row in connection.execute(f"SELECT {fields} FROM observations WHERE product_id = ? ORDER BY id", (copied_id,))]
+		assert original_history == copied_history and len(copied_history) == 2
+		assert tuple(connection.execute("SELECT name, location FROM stores WHERE list_id = ?", (destination,)).fetchone()) == ("Original", "Town")
+		connection.execute("DELETE FROM products WHERE id = ?", (team.product,))
+		assert connection.execute("SELECT COUNT(*) FROM observations WHERE product_id = ?", (copied_id,)).fetchone()[0] == 2
+	assert "Widget" in team("carol").get("/").get_data(as_text=True)
+
+
+def test_copy_rejects_invalid_selection_and_capacity_without_changes(team, monkeypatch):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		other = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/other', 'Walmart')", (destination,)
+		).lastrowid
+	path = f"/admin/lists/{team.list_id}/copy"
+	client = team("root")
+	for data in (
+		{"destination_id": str(destination)},
+		{"destination_id": str(team.list_id), "product_ids": str(team.product)},
+		{"destination_id": "999999", "product_ids": str(team.product)},
+		{"destination_id": str(destination), "product_ids": [str(team.product), str(other)]},
+		{"destination_id": str(destination), "product_ids": "invalid"},
+	):
+		assert client.post(path, data=data).status_code == 400
+	monkeypatch.setattr(main, "MAX_URLS", 1)
+	response = client.post(path, data={"destination_id": str(destination), "product_ids": str(team.product)})
+	assert response.status_code == 400
+	assert "destination list cannot exceed 1 items" in response.get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (destination,)).fetchone()[0] == 1
+		assert connection.execute("SELECT list_id FROM products WHERE id = ?", (team.product,)).fetchone()[0] == team.list_id
+
+
+def test_copy_rolls_back_if_saved_store_missing(team):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		connection.execute("UPDATE products SET store_id = '111' WHERE id = ?", (team.product,))
+		connection.execute(
+			"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '111', 'First', 'Town')",
+			(team.list_id,),
+		)
+		second = connection.execute(
+			"INSERT INTO products (list_id, url, source, store_id) VALUES (?, 'https://example.com/second', 'Walmart', '222')",
+			(team.list_id,),
+		).lastrowid
+	response = team("root").post(
+		f"/admin/lists/{team.list_id}/copy",
+		data={"destination_id": str(destination), "product_ids": [str(team.product), str(second)]},
+	)
+	assert response.status_code == 400
+	assert "Saved store 222 is missing" in response.get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM stores WHERE list_id = ?", (destination,)).fetchone()[0] == 0
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (destination,)).fetchone()[0] == 0
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (team.list_id,)).fetchone()[0] == 2
+
+
+def test_move_rejects_invalid_selection_and_full_destination(team, monkeypatch):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		other = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/other', 'Walmart')", (destination,)
+		).lastrowid
+	root = team("root")
+	for data in (
+		{"destination_id": str(destination)},
+		{"destination_id": str(team.list_id), "product_ids": str(team.product)},
+		{"destination_id": "999999", "product_ids": str(team.product)},
+		{"destination_id": str(destination), "product_ids": [str(team.product), str(other)]},
+		{"destination_id": str(destination), "product_ids": "invalid"},
+	):
+		assert root.post(f"/admin/lists/{team.list_id}/move", data=data).status_code == 400
+	monkeypatch.setattr(main, "MAX_URLS", 1)
+	response = root.post(f"/admin/lists/{team.list_id}/move", data={"destination_id": str(destination), "product_ids": str(team.product)})
+	assert response.status_code == 400
+	assert "destination list cannot exceed 1 items" in response.get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT list_id FROM products WHERE id = ?", (team.product,)).fetchone()[0] == team.list_id
+
+
+def test_bulk_move_fills_destination_and_allows_source_deletion(team, monkeypatch):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		second = connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/second', 'Walmart')", (team.list_id,)
+		).lastrowid
+	monkeypatch.setattr(main, "MAX_URLS", 2)
+	root = team("root")
+	response = root.post(
+		f"/admin/lists/{team.list_id}/move",
+		data={"destination_id": str(destination), "product_ids": [str(team.product), str(second)]},
+	)
+	assert response.status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (destination,)).fetchone()[0] == 2
+	page = root.get("/admin/lists").get_data(as_text=True)
+	assert "memberships, saved stores, and schedules will also be deleted" in page
+	assert root.post(f"/admin/lists/{team.list_id}/delete").status_code == 302
+
+
+def test_move_rolls_back_store_copies_if_another_store_is_missing(team):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		connection.execute("UPDATE products SET store_id = '111' WHERE id = ?", (team.product,))
+		connection.execute(
+			"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '111', 'First', 'Town')",
+			(team.list_id,),
+		)
+		second = connection.execute(
+			"INSERT INTO products (list_id, url, source, store_id) VALUES (?, 'https://example.com/second', 'Walmart', '222')",
+			(team.list_id,),
+		).lastrowid
+	response = team("root").post(
+		f"/admin/lists/{team.list_id}/move",
+		data={"destination_id": str(destination), "product_ids": [str(team.product), str(second)]},
+	)
+	assert response.status_code == 400
+	assert "Saved store 222 is missing" in response.get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM stores WHERE list_id = ?", (destination,)).fetchone()[0] == 0
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (team.list_id,)).fetchone()[0] == 2
+
+
+def test_move_reuses_destination_store_without_overwriting_it(team):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		connection.execute("UPDATE products SET store_id = '111' WHERE id = ?", (team.product,))
+		for list_id, name in ((team.list_id, "Source"), (destination, "Destination")):
+			connection.execute(
+				"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '111', ?, 'Town')",
+				(list_id, name),
+			)
+	response = team("root").post(
+		f"/admin/lists/{team.list_id}/move", data={"destination_id": str(destination), "product_ids": str(team.product)}
+	)
+	assert response.status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT name FROM stores WHERE list_id = ?", (destination,)).fetchone()[0] == "Destination"
+
+
+def test_move_allows_store_already_in_destination_if_missing_from_source(team):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		connection.execute("UPDATE products SET store_id = '111' WHERE id = ?", (team.product,))
+		connection.execute(
+			"INSERT INTO stores (list_id, retailer, store_id, name, location) VALUES (?, 'Walmart', '111', 'Destination', 'Town')",
+			(destination,),
+		)
+	response = team("root").post(
+		f"/admin/lists/{team.list_id}/move", data={"destination_id": str(destination), "product_ids": str(team.product)}
+	)
+	assert response.status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT list_id FROM products WHERE id = ?", (team.product,)).fetchone()[0] == destination
 
 
 def test_list_names_must_be_unique_and_members_must_be_real_users(team):

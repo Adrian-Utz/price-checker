@@ -74,7 +74,7 @@ Written by: AJ Utz
 					</form>
 				</span>
 				{% endif %}
-				{% if not accounts_enabled and is_admin %}<a href="{{ url_for('admin_schedules') }}" id="local-schedules-link">Schedules</a>{% endif %}
+				{% if not accounts_enabled and is_admin %}<a href="{{ url_for('admin_lists') }}">Lists</a> <a href="{{ url_for('admin_schedules') }}" id="local-schedules-link">Schedules</a>{% endif %}
 				<!--Env editor button-->
 				{% if edit_env %}
 				<button class="env-button" type="button" data-open-dialog="env-editor">Edit .env</button>
@@ -200,7 +200,9 @@ Written by: AJ Utz
 				<option value="">All lists</option>
 				{% for item in my_lists %}<option value="{{ item.id }}" {{ 'selected' if item.id == selected_list }}>{{ item.name }}</option>{% endfor %}
 			</select>
+			<!--
 			<button type="submit" id="list-filter-apply">Apply filter</button>
+			-->
 		</form>
 		<script nonce="{{ csp_nonce }}">
 			const listFilter = document.getElementById("list-filter");
@@ -325,7 +327,7 @@ Written by: AJ Utz
 					</td>
 					<td class="muted">{{ product.checked_at or 'Not checked yet' }}</td>
 					<td>
-						<!--Buttons in the table. History graph, Re-check, and remove item-->
+						<!--Buttons in the table. History graph and Re-check-->
 						<div class="row-actions">
 							<button class="history-button" type="button" {% if not product.chart %}disabled{% else %}data-open-dialog="history-{{ product.id }}"{% endif %}>{{ 'View history graph' if product.chart else 'No history yet' }}</button>
 							{% if developer_mode or product.error %}<form method="post" action="{{ url_for('recheck_url', product_id=product.id) }}">
@@ -333,10 +335,6 @@ Written by: AJ Utz
 								<button class="recheck-button" title="Re-check this item">Re-check</button>
 							</form>
 							{% endif %}
-							{% if can_edit_watchlist %}<form method="post" action="{{ url_for('remove_url', product_id=product.id) }}">
-								<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-								<button class="remove" title="Remove URL">Remove from Search</button>
-							</form>{% endif %}
 						</div>
 						<dialog class="history-modal" id="history-{{ product.id }}">
 							<div class="modal-header">
