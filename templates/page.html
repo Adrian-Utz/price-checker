@@ -2,7 +2,7 @@
 <!--
 Beginning of the HTML main page for the program.
 
-Last Update: 11/2/2026
+Last Update: 11/4/2026
 Written on: 7/29/2026
 Written by: AJ Utz
 -->
@@ -12,6 +12,7 @@ Written by: AJ Utz
   <title>Price Checker</title>
 	<script nonce="{{ csp_nonce }}">document.documentElement.dataset.theme = localStorage.getItem("price-checker-theme") || "default";</script>
 	<link rel="stylesheet" href="{{ url_for('static', filename='stylesheet.css') }}">
+	<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
 </head>
 <body>
 	<header>
@@ -44,10 +45,10 @@ Written by: AJ Utz
 					</div>
 					{% endif %}
 					{% if unwrangle_ready %}
-					{% set unwrangle_tip = 'Unwrangle usage unavailable until the first search' %}
-					{% if api_usage.unwrangle_remaining is not none %}{% set unwrangle_tip = 'Unwrangle: ' ~ api_usage.unwrangle_remaining ~ ' credits left; usage bar tracks credits spent since this run began' %}{% endif %}
+					{% set unwrangle_tip = 'Unwrangle credits unavailable until the first search' %}
+					{% if api_usage.unwrangle_remaining is not none %}{% set unwrangle_tip = 'Unwrangle: ' ~ api_usage.unwrangle_remaining ~ ' credits left' %}{% endif %}
 					<div class="api-usage-item">
-						<meter class="api-usage-track unwrangle-usage" min="0" max="100" optimum="100" value="{{ api_usage.unwrangle_usage_percent }}" aria-label="Unwrangle usage" aria-valuetext="{{ unwrangle_tip }}" title="{{ unwrangle_tip }}"></meter>
+						<span class="api-usage-number unwrangle-usage" title="{{ unwrangle_tip }}">Unwrangle credits: <strong>{{ api_usage.unwrangle_remaining if api_usage.unwrangle_remaining is not none else '—' }}</strong></span>
 					</div>
 					{% endif %}
 				</div>
@@ -82,6 +83,7 @@ Written by: AJ Utz
 			</div>
 			</div>
 	</header>
+	{% set page_alerts = true %}
 	{% include '_banner.html' %}
 	{% include '_quota.html' %}
 		{% if edit_env %}
@@ -108,12 +110,7 @@ Written by: AJ Utz
 			</div>
 		</dialog>
 		{% endif %}
-  <div class="notice">Use responsibly. Notice! Your search may not always succeed! Retailer pages can change, impose rate limits, or prohibit access to their webpages that can disrupt the API's workflow. This tool spaces requests, and uses a daily scan limit. Check your current plan limits for SerpApi, Apify, and Unwrangle.</div>
-  {% if message %}<p class="notice">{{ message }}</p>{% endif %}
-	{% if is_admin and not serpapi_ready %}<p class="notice"><strong>One setup step:</strong> set <code>SERPAPI_API_KEY</code> in the same terminal used to start this app, then restart it. Or create an .env file.</p>{% endif %}
-	{% if is_admin and not unwrangle_ready %}<p class="notice"><strong>One setup step:</strong> set <code>UNWRANGLE_API_KEY</code> in the same terminal used to start this app, then restart it. Or create an .env file.</p>{% endif %}
-	{% if is_admin and not apify_ready %}<p class="notice"><strong>One setup step:</strong> set <code>APIFY_API_TOKEN</code> in the same terminal used to start this app, then restart it. Or create an .env file.</p>{% endif %}
-	{% if can_edit_watchlist %}
+  {% if can_edit_watchlist %}
 	<section>
 		<!--In this section we have a place for user input, and the option to track another store-->
 		<h2>Track a product</h2>
@@ -530,10 +527,6 @@ Written by: AJ Utz
         if (range) { setChartRange(range); return; }
         const exporter = event.target.closest("[data-chart-export]");
         if (exporter) { exportChartImage(exporter); }
-    });
-    document.addEventListener("submit", function (event) {
-        const message = event.target.dataset && event.target.dataset.confirm;
-        if (message && !confirm(message)) { event.preventDefault(); }
     });
 </script>
 <script nonce="{{ csp_nonce }}">

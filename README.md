@@ -12,8 +12,8 @@ It runs three ways:
 
 **Written by:** AJ Utz  
 **Written on:** 7/27/2026  
-**Last Update on:** 12/2/2026  
-**Latest Version:** 0.1.4
+**Last Update on:** 12/4/2026  
+**Latest Version:** 0.1.6
 
 ## Main Capabilities
 
@@ -85,6 +85,7 @@ There is also a systemd unit for running without Docker. See [docs/deployment.md
 - Sub-admins have administrator access, but can reset only regular users' passwords and their own. They cannot change another admin's or sub-admin's role, create admins, promote users to admin, or disable or delete admin accounts. They can still disable or delete users and other sub-admins.
 - Admins and sub-admins can use **Override my quota and cache rules** in the limits panel. It is saved per account and defaults to on. Turn it off to honor the daily scan, API budget, hourly re-check and cache limits; explicitly re-checking items still bypasses the cache and daily scan limit. The product limit always applies. Scheduled scans are independent of this setting.
 - Administrators open **Lists** to create shared lists and choose which users see each one. Everyone on a list sees the same items, so a store or API change by one member shows for all of them. Only administrators add, import or remove items; each member's re-checks count against their own API limits.
+- The product limit applies separately to each list. The limits panel shows product usage for each assigned list, regardless of the watchlist filter.
 - Admins and sub-admins can expand **Edit items** on a list to delete selected items and their price history, or move or copy selected items and their complete price history to another list. Copying leaves the originals in place. Duplicates remain separate, and missing saved stores are copied to the destination without changing existing destination stores. If a selected store is saved in neither list, add it before moving or copying. Moves and copies must fit the destination's item limit. Only empty lists can be deleted; deleting one also removes its memberships, saved stores and schedules. In local mode, use **Lists** to delete items.
 - Use **Filter watchlist by list** to show one assigned list or all assigned lists. Administrators select the destination under **Add to list** when tracking a product, including lists they are not assigned to; the watchlist itself only shows assigned lists. The filter does not restrict daily checks or exports.
 - Open **Schedules** to create, disable, enable, or delete multiple per-list scans (also available in local mode). Choose a future UTC start and a one-time, daily, weekly, or monthly recurrence; monthly runs skip months without that date. The app must be running at the scheduled minute: missed runs are not replayed. Local automatic tab-close shutdown stops the scheduler too.
@@ -93,6 +94,7 @@ There is also a systemd unit for running without Docker. See [docs/deployment.md
 - `PRICE_CHECKER_REGISTRATION` is `admin` (default, no sign-up page), `invite` (single-use links) or `open`.
 - Passwords are 10 to 256 characters with no complexity rules. Five failed logins lock an account for 15 minutes, and each address is rate limited.
 - Command line: `python main.py create-admin [name]`, `python main.py reset-password [name]`, `python main.py backup [keep]`. In Docker, use `docker compose exec app python main.py ...`. For scripts, set `PRICE_CHECKER_ADMIN_PASSWORD` instead of typing the password.
+- Server-wide alerts: `python main.py alert add "message"`, `alert list`, `alert remove <id>` and `alert clear`. Every page shows them in the alert area at the top until they are removed; users cannot dismiss them.
 - API keys and the provider are server-wide and admin-managed. Regular users see only their own limits.
 
 Other hosted-mode settings: `PRICE_CHECKER_ALLOWED_HOSTS` (required in public mode), `PRICE_CHECKER_TRUSTED_PROXIES`, `PRICE_CHECKER_USER_DAILY_API_CALLS` (default 150), `PRICE_CHECKER_GLOBAL_DAILY_API_CALLS`, `PRICE_CHECKER_RECHECKS_PER_HOUR` (default 20), `PRICE_CHECKER_THREADS`, and `PRICE_CHECKER_SCHEDULED_SCAN_HOUR`. See [.env.example](.env.example) and [docs/deployment.md](docs/deployment.md). Shutdown-on-tab-close, browser auto-open, `/shutdown` and the `.env` editor exist only in local mode. Administrators get the developer tools in every mode (see below).

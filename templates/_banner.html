@@ -1,8 +1,45 @@
 <!--
-Simple alert banner
+The one place every alert on a page is shown: server-wide alerts, connection warnings, messages and setup steps.
+Each alert can be dismissed except server-wide alerts, which stay until removed from the command line. Alerts marked data-persist stay dismissed in this browser.
 
-Last Update: 11/2/2026
+Last Update: 12/4/2026
 Written on: 11/1/2026
 Written by: AJ Utz
 -->
-{% for warning in connection_warnings %}<p class="notice warning-notice" role="alert"><strong>Heads up:</strong> {{ warning }}</p>{% endfor %}
+<div class="alerts" id="alerts" aria-live="polite">
+{% for alert in server_alerts %}<div class="notice server-notice" role="alert"><span><strong>Server notice:</strong> {{ alert.message }}</span></div>
+{% endfor %}
+{% for warning in connection_warnings %}<div class="notice warning-notice" role="alert" data-alert-key="connection-{{ loop.index }}" data-persist="session"><span><strong>Heads up:</strong> {{ warning }}</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>
+{% endfor %}
+{% if error %}<div class="notice error-notice" role="alert"><span>{{ error }}</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>{% endif %}
+{% if message %}<div class="notice"><span>{{ message }}</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>{% endif %}
+{% if page_alerts %}
+{% for name, ready, variable in [('serpapi', serpapi_ready, 'SERPAPI_API_KEY'), ('unwrangle', unwrangle_ready, 'UNWRANGLE_API_KEY'), ('apify', apify_ready, 'APIFY_API_TOKEN')] %}
+{% if is_admin and not ready %}<div class="notice" data-alert-key="setup-{{ name }}" data-persist="local"><span><strong>One setup step:</strong> set <code>{{ variable }}</code> in the same terminal used to start this app, then restart it. Or create an .env file.</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>{% endif %}
+{% endfor %}
+<div class="notice" data-alert-key="usage-notice" data-persist="local"><span>Use responsibly. Notice! Your search may not always succeed! Retailer pages can change, impose rate limits, or prohibit access to their webpages that can disrupt the API's workflow. This tool spaces requests, and uses a daily scan limit. Check your current plan limits for SerpApi, Apify, and Unwrangle.</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>
+{% endif %}
+</div>
+<script nonce="{{ csp_nonce }}">
+	(function () {
+		var region = document.getElementById("alerts");
+		function store(alert) { return alert.dataset.persist === "session" ? sessionStorage : localStorage; }
+		function refresh() { region.hidden = !region.querySelector(".notice"); }
+		region.querySelectorAll("[data-alert-key]").forEach(function (alert) {
+			try {
+				if (store(alert).getItem("dismissed-" + alert.dataset.alertKey)) { alert.remove(); }
+			} catch (error) {}
+		});
+		refresh();
+		region.addEventListener("click", function (event) {
+			var button = event.target.closest(".alert-dismiss");
+			if (!button) { return; }
+			var alert = button.closest(".notice");
+			if (alert.dataset.alertKey) {
+				try { store(alert).setItem("dismissed-" + alert.dataset.alertKey, "1"); } catch (error) {}
+			}
+			alert.remove();
+			refresh();
+		});
+	})();
+</script>

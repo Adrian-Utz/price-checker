@@ -1,7 +1,7 @@
 <!--
 Admin page for creating shared lists and choosing which users see each one
 
-Last Update: 11/2/2026
+Last Update: 12/4/2026
 Written on: 11/2/2026
 Written by: AJ Utz
 -->
@@ -91,11 +91,11 @@ Written by: AJ Utz
 			</select>
 			<button type="submit">Move selected items</button>
 			<button type="submit" name="action" value="copy" formaction="{{ url_for('admin_copy_list_products', list_id=list.id) }}">Copy selected items</button>
-			<button type="submit" class="remove" name="action" value="delete" formaction="{{ url_for('admin_delete_list_products', list_id=list.id) }}" formnovalidate>Delete selected items</button>
 			<p class="help">Moved and copied items keep their price history. Destination members can see them; moving removes them from this list, while copying keeps the originals.</p>
 			{% elif accounts_enabled %}
 			<p class="muted">Create another list before moving or copying items.</p>
 			{% endif %}
+			<button type="submit" class="remove" name="action" value="delete" formaction="{{ url_for('admin_delete_list_products', list_id=list.id) }}" formnovalidate>Delete selected items</button>
 		</form>
 	</details>
 	{% endif %}
@@ -114,27 +114,19 @@ Written by: AJ Utz
 </section>
 {% endif %}
 <script nonce="{{ csp_nonce }}">
-	document.addEventListener("submit", function (event) {
-		const form = event.target;
-		if (form.matches(".move-items-form")) {
-			const deleting = event.submitter && event.submitter.value === "delete";
-			const copying = event.submitter && event.submitter.value === "copy";
-			const count = form.querySelectorAll('input[name="product_ids"]:checked').length;
-			if (!count) {
-				event.preventDefault();
-				alert(`Select at least one item to ${deleting ? "delete" : copying ? "copy" : "move"}.`);
-				return;
-			}
-			if (deleting) {
-				if (!confirm(`Delete ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source}? Their entire price history will be permanently deleted.`)) { event.preventDefault(); }
-				return;
-			}
-			const destination = form.querySelector('select[name="destination_id"]').selectedOptions[0];
-			const message = `${copying ? "Copy" : "Move"} ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source} to ${destination.textContent}? Their price history ${copying ? "is copied too, and the originals remain" : "moves with them"}. Destination members: ${destination.dataset.members}.`;
-			if (!confirm(message)) { event.preventDefault(); }
-		} else if (form.dataset.confirm && !confirm(form.dataset.confirm)) {
-			event.preventDefault();
+	window.confirmationFor = function (form, submitter) {
+		if (!form.matches(".move-items-form")) { return null; }
+		const deleting = submitter && submitter.value === "delete";
+		const copying = submitter && submitter.value === "copy";
+		const count = form.querySelectorAll('input[name="product_ids"]:checked').length;
+		if (!count) {
+			return { message: `Select at least one item to ${deleting ? "delete" : copying ? "copy" : "move"}.`, notice: true };
 		}
-	});
+		if (deleting) {
+			return { message: `Delete ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source}? Their entire price history will be permanently deleted.` };
+		}
+		const destination = form.querySelector('select[name="destination_id"]').selectedOptions[0];
+		return { message: `${copying ? "Copy" : "Move"} ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source} to ${destination.textContent}? Their price history ${copying ? "is copied too, and the originals remain" : "moves with them"}. Destination members: ${destination.dataset.members}.` };
+	};
 </script>
 {% endblock %}

@@ -1,7 +1,7 @@
 <!--
 Sets the quota pannel
 
-Last Update: 11/2/2026
+Last Update: 11/4/2026
 Written on: 10/23/2026
 Written by: AJ Utz
 -->
@@ -45,13 +45,28 @@ Written by: AJ Utz
 	<div class="quota-grid">
 		{% macro meter(label, item, note) %}
 		<div class="quota-item">
-			<span class="quota-label">{{ label }}</span>
+			<span class="quota-label" title="{{ label }}">{{ label }}</span>
 			<meter class="quota-meter {{ 'quota-high' if item.percent >= 90 }}" min="0" max="100" value="{{ item.percent }}" aria-label="{{ label }}" aria-valuetext="{{ item.used }} of {{ item.limit }}"></meter>
 			<span class="quota-count">{{ item.used }} of {{ item.limit }}</span>
 			{% if note %}<span class="help">{{ note }}</span>{% endif %}
 		</div>
 		{% endmacro %}
-		{{ meter('Products tracked', quota.products, '') }}
+		{% set many_lists = quota.products | length + quota.products_more | length > 1 %}
+		{% for item in quota.products %}
+		{{ meter('Products tracked: ' ~ item.name if many_lists else 'Products tracked', item, '') }}
+		{% else %}
+		<span class="quota-label">No lists assigned.</span>
+		{% endfor %}
+		{% if quota.products_more %}
+		<details class="quota-item quota-more">
+			<summary>{{ quota.products_more | length }} more list{{ '' if quota.products_more | length == 1 else 's' }}</summary>
+			<table class="quota-table" aria-label="Products tracked in other lists">
+				{% for item in quota.products_more %}
+				<tr class="{{ 'quota-high' if item.percent >= 90 }}"><th scope="row" title="{{ item.name }}">{{ item.name }}</th><td>{{ item.used }} of {{ item.limit }}</td></tr>
+				{% endfor %}
+			</table>
+		</details>
+		{% endif %}
 		{% if quota.api %}{{ meter('API calls today', quota.api, 'Resets at midnight UTC.') }}{% endif %}
 		{% if quota.rechecks %}{{ meter('Re-checks this hour', quota.rechecks, '') }}{% endif %}
 	</div>

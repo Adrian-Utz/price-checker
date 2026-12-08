@@ -10,6 +10,27 @@ Price Checker has three modes (`PRICE_CHECKER_MODE`):
 
 `lan` and `public` refuse to start until a secret exists and an admin account has been created.
 
+## Command-line reference
+
+Run these commands from the project directory using the Python environment installed for Price Checker. Set `PRICE_CHECKER_MODE` and `PRICE_CHECKER_DATA_DIR` to match the server so commands operate on the correct data. Brackets indicate an optional argument.
+
+| Command | Local | LAN | Public | Purpose |
+|---------|-------|-----|--------|---------|
+| `python main.py` | Yes | Yes | Yes | Start the server in the configured mode. Public deployments below normally start Gunicorn through Docker or systemd instead. |
+| `python main.py init-secret` | Yes | Yes | Yes | Create the session secret file if it does not already exist. LAN and public mode require a persistent secret. |
+| `python main.py create-admin [name]` | Yes | Yes | Yes | Create an administrator; the first account takes ownership of existing local watchlist data. |
+| `python main.py reset-password [name]` | Yes | Yes | Yes | Reset an account's password, unlock it, and sign it out everywhere. |
+| `python main.py make-cert` | No | Self-signed TLS only | No | Regenerate the LAN certificate and private key; restart the server afterward. |
+| `python main.py backup [keep]` | Yes | Yes | Yes | Back up the database, keeping the newest `keep` backups (default 14). Use a positive whole number. |
+| `python main.py alert add "message"` | Yes | Yes | Yes | Post a server-wide alert shown on every page; messages are limited to 500 characters. |
+| `python main.py alert list` | Yes | Yes | Yes | List server-wide alerts and their IDs. |
+| `python main.py alert remove <id>` | Yes | Yes | Yes | Remove the alert with the given ID. |
+| `python main.py alert clear` | Yes | Yes | Yes | Remove all server-wide alerts. |
+
+Local mode does not use accounts, although account commands can prepare data for LAN or public mode. If `name` is omitted, the account commands prompt for it; `create-admin` also accepts `PRICE_CHECKER_ADMIN_USERNAME`. Passwords are prompted without echo or supplied through `PRICE_CHECKER_ADMIN_PASSWORD`, never as command arguments.
+
+For Docker, replace `python main.py` with `docker compose exec app python main.py` when the app is running, or `docker compose run --rm app python main.py` before it starts. For systemd, run commands as the service user with the same environment and data directory as in section 2.
+
 ---
 
 ## 1. Public server with Docker (recommended)

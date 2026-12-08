@@ -10,7 +10,7 @@ Versioned schema migrations, tracked with SQLite's PRAGMA user_version.
 To change the schema, append a new function to MIGRATIONS. Never edit or reorder a released migration.
 Each migration runs in its own transaction and bumps user_version only if it succeeds.
 
-Last Update: 11/24/2026
+Last Update: 12/4/2026
 Written on: 10/20/2026
 Written by: AJ Utz
 """
@@ -318,6 +318,17 @@ def _admin_overrides(connection: sqlite3.Connection) -> None:
 	connection.execute("ALTER TABLE users ADD COLUMN override_limits INTEGER NOT NULL DEFAULT 1 CHECK (override_limits IN (0, 1))")
 
 
+def _server_alerts(connection: sqlite3.Connection) -> None:
+	"""Messages the server operator posts from the command line for every user to see."""
+	connection.execute("""
+		CREATE TABLE server_alerts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			message TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+		)
+	""")
+
+
 MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
 	("baseline schema", _baseline),
 	("users table", _users),
@@ -328,6 +339,7 @@ MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
 	("scan schedules", _scan_schedules),
 	("sub-admin role", _sub_admin_role),
 	("administrator overrides", _admin_overrides),
+	("server alerts", _server_alerts),
 ]
 LATEST_VERSION = len(MIGRATIONS)
 

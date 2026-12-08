@@ -1152,9 +1152,9 @@ def test_api_usage_meter_shows_counts_on_hover_and_fills_by_usage(monkeypatch):
 
     assert response.status_code == 200
     assert b'<meter class="api-usage-track serpapi-usage"' in response.data
-    assert b'<meter class="api-usage-track unwrangle-usage"' in response.data
+    assert b'<meter class="api-usage-track unwrangle-usage"' not in response.data
+    assert b"Unwrangle credits: <strong>65.5</strong>" in response.data
     assert b'value="30.0"' in response.data
-    assert b'value="34.5"' in response.data
     assert b"SerpApi: 43 searches left; 75 of 250 monthly searches used" in response.data
     assert b"Unwrangle: 65.5 credits left" in response.data
     assert b">43 searches left<" not in response.data

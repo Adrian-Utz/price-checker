@@ -88,6 +88,19 @@ def test_only_admins_manage_lists(team):
 	assert "shared-widget" not in team("carol").get("/").get_data(as_text=True)
 
 
+def test_pages_use_the_in_page_confirmation_not_browser_dialogs(team):
+	"""A browser's "don't show more dialogs" option makes confirm() answer cancel, which blocked every delete."""
+	script = main.app.test_client().get("/static/confirm.js")
+	assert script.status_code == 200 and b"showModal" in script.data
+	for path, user in (("/admin/lists", "root"), ("/", "alice"), ("/admin/users", "root")):
+		page = team(user).get(path).get_data(as_text=True)
+		assert "confirm.js" in page
+		assert "confirm(" not in page and "alert(" not in page
+	with connect() as connection:
+		lists.create_list(connection, "Spare")
+	assert 'data-confirm="Delete Spare?' in team("root").get("/admin/lists").get_data(as_text=True)
+
+
 def test_a_list_with_items_cannot_be_deleted(team):
 	response = team("root").post(f"/admin/lists/{team.list_id}/delete")
 	assert response.status_code == 400
@@ -154,6 +167,20 @@ def test_bulk_delete_rejects_empty_invalid_or_stale_selection_atomically(team):
 	assert response.status_code == 404
 	with connect() as connection:
 		assert connection.execute("SELECT COUNT(*) FROM products WHERE id IN (?, ?)", (team.product, other_product)).fetchone()[0] == 2
+
+
+def test_list_editor_allows_deletion_with_only_one_list(team):
+	with connect() as connection:
+		connection.execute("DELETE FROM lists WHERE id != ?", (team.list_id,))
+	client = team("root")
+	page = client.get("/admin/lists").get_data(as_text=True)
+	assert f'formaction="/admin/lists/{team.list_id}/items/delete" formnovalidate' in page
+	assert "Move selected items" not in page
+	assert client.post(
+		f"/admin/lists/{team.list_id}/items/delete", data={"product_ids": str(team.product)}
+	).status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE id = ?", (team.product,)).fetchone()[0] == 0
 
 
 def test_local_list_editor_deletes_only_items_on_local_lists(monkeypatch):
@@ -524,5 +551,87 @@ def test_filter_does_not_change_scan_availability_or_product_quota(team, monkeyp
 	monkeypatch.setattr(main, "scan_allowed", lambda user_id: True)
 	monkeypatch.setattr(main, "provider_ready", lambda provider: True)
 	page = team("alice").get(f"/?list={empty}").get_data(as_text=True)
-	assert f'aria-label="Products tracked" aria-valuetext="2 of {main.MAX_URLS}"' in page
+	assert f'aria-label="Products tracked: Kitchen" aria-valuetext="2 of {main.MAX_URLS}"' in page
+	assert f'aria-label="Products tracked: Empty" aria-valuetext="0 of {main.MAX_URLS}"' in page
 	assert "<button >\n\t\t\t\tCheck prices" in page
+
+
+def test_product_quota_shows_fullest_lists_as_meters_and_the_rest_in_a_table(team, monkeypatch):
+	"""Quota layout check"""
+	monkeypatch.setattr(main, "MAX_URLS", 10)
+	with connect() as connection:
+		for index, count in enumerate([0, 9, 5, 2, 1], start=1):
+			list_id = lists.create_list(connection, f"Extra {index}")
+			lists.add_member(connection, list_id, team.ids["alice"])
+			for number in range(count):
+				connection.execute(
+					"INSERT INTO products (list_id, url, source) VALUES (?, ?, 'Walmart')",
+					(list_id, f"https://www.walmart.com/ip/x{index}-{number}/{number}"),
+				)
+	page = team("alice").get("/").get_data(as_text=True)
+	for name in ("Extra 2", "Extra 3", "Extra 4"):
+		assert f'aria-label="Products tracked: {name}"' in page
+	assert 'aria-label="Products tracked: Extra 5"' not in page
+	assert "3 more lists" in page
+	table = page[page.index('class="quota-table"'):]
+	table = table[:table.index("</table>")]
+	assert "Extra 5" in table and "Kitchen" in table and "Extra 1" in table
+	assert "Extra 2" not in table
+	assert '<tr class="quota-high"><th scope="row">Extra 5' not in table
+
+
+def test_product_quota_table_highlights_full_lists(team, monkeypatch):
+	"""Make sure the lists that are almost full are first"""
+	monkeypatch.setattr(main, "MAX_URLS", 20)
+	with connect() as connection:
+		for index in range(1, 5):
+			list_id = lists.create_list(connection, f"Full {index}")
+			lists.add_member(connection, list_id, team.ids["alice"])
+			for number in range(19 if index < 4 else 18):
+				connection.execute(
+					"INSERT INTO products (list_id, url, source) VALUES (?, ?, 'Walmart')",
+					(list_id, f"https://www.walmart.com/ip/f{index}-{number}/{number}"),
+				)
+	page = team("alice").get("/").get_data(as_text=True)
+	assert '<tr class="quota-high"><th scope="row" title="Full 4">Full 4</th><td>18 of 20</td></tr>' in page
+	assert "2 more lists" in page
+
+
+def test_product_quota_shows_each_assigned_list_only(team, monkeypatch):
+	"""Quota only shows a user's assigned list not all lists"""
+	monkeypatch.setattr(main, "MAX_URLS", 2)
+	with connect() as connection:
+		garage = lists.create_list(connection, "Garage")
+		lists.add_member(connection, garage, team.ids["alice"])
+		secret = lists.create_list(connection, "Secret")
+		connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://www.walmart.com/ip/garage/2', 'Walmart')",
+			(garage,),
+		)
+		connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://www.walmart.com/ip/secret/3', 'Walmart')",
+			(secret,),
+		)
+		connection.execute(
+			"INSERT INTO products (list_id, url, source) VALUES (?, 'https://www.walmart.com/ip/kitchen/4', 'Walmart')",
+			(team.list_id,),
+		)
+	alice = team("alice")
+	for path in ("/", f"/?list={garage}"):
+		page = alice.get(path).get_data(as_text=True)
+		assert f'aria-label="Products tracked: Kitchen" aria-valuetext="2 of {main.MAX_URLS}"' in page
+		assert f'aria-label="Products tracked: Garage" aria-valuetext="1 of {main.MAX_URLS}"' in page
+		assert 'class="quota-meter quota-high" min="0" max="100" value="100" aria-label="Products tracked: Kitchen"' in page
+		assert 'class="quota-meter " min="0" max="100" value="50" aria-label="Products tracked: Garage"' in page
+		assert "Products tracked: Secret" not in page
+	page = team("bob").get("/").get_data(as_text=True)
+	assert f'aria-label="Products tracked" aria-valuetext="2 of {main.MAX_URLS}"' in page
+	page = team("carol").get("/").get_data(as_text=True)
+	assert "No lists assigned." in page
+	assert 'aria-label="Products tracked' not in page
+	with connect() as connection:
+		connection.execute("DELETE FROM products WHERE id = ?", (team.product,))
+		connection.execute("DELETE FROM list_members WHERE list_id = ? AND user_id = ?", (garage, team.ids["alice"]))
+	page = alice.get("/").get_data(as_text=True)
+	assert f'aria-label="Products tracked" aria-valuetext="1 of {main.MAX_URLS}"' in page
+	assert "Products tracked: Garage" not in page

@@ -52,6 +52,7 @@ def test_quota_panel_shows_all_limits(lan):
 
 def test_quota_hides_unlimited_rows(lan):
 	lan(user_daily_api_calls=0, rechecks_per_hour=0)
+	add_product(lan.alice)
 	body = page(sign_in())
 	assert "Products tracked" in body
 	assert "API calls today" not in body

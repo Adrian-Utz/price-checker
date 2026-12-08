@@ -73,6 +73,7 @@ from utils.product_utils import ensure_success_status, normalize_url, parse_pric
 from utils.serving import ensure_tls_files, serve, start_scheduler
 from utils.users import ADMIN_ROLES, claim_local_data, create_user, delete_user, get_user, local_user_id, real_user_count
 from utils import auth
+from utils import alerts as server_alerts
 from utils import lists as shared_lists
 from utils import schedules
 from utils.limits import BudgetExceeded, calls_today, reserve_api_call
@@ -98,7 +99,7 @@ from utils.providers import (
 Main entry point into the program. This is a web application with a python backend. Used to keep track of certian items that the user selects.
 Made with Flask.
 
-Last Update: 11/30/2026
+Last Update: 12/4/2026
 Written on: 7/27/2026
 Written by: AJ Utz
 """
@@ -398,13 +399,21 @@ def inject_security_context() -> dict:
 	- auto_shutdown: A Boolean indicating if auto-shutdown is enabled and the server is local.
 	- mode_label: A dictionary mapping mode values to their labels, using the global SETTINGS object.
 	- connection_warnings: A list of connection warnings collected by the connection_warnings() function.
+	- server_alerts: A string set by the admin to allert anyone on the page. Called through the CL command.
 	"""
 	return {
 		"csp_nonce": g.get("csp_nonce", ""),
 		"auto_shutdown": SETTINGS.is_local and auto_server_shutdown,
 		"mode_label": {"lan": "LAN mode", "public": "Public mode"}.get(SETTINGS.mode),
 		"connection_warnings": connection_warnings(),
+		"server_alerts": current_server_alerts(),
 	}
+
+
+def current_server_alerts() -> list[dict]:
+	"""A list containing a server alert set by the admin."""
+	with connect() as connection:
+		return [dict(row) for row in server_alerts.list_alerts(connection)]
 
 
 @app.after_request
@@ -432,14 +441,24 @@ def api_budget_view(user_id: int) -> dict | None:
 		return {"used": calls_today(connection, user_id), "limit": SETTINGS.user_daily_api_calls}
 
 
-def quota_view(user_id: int, product_count: int) -> dict:
+MAX_PRODUCT_METERS = 3 #Fullest lists get a bar; the rest go in a compact table
+
+
+def quota_view(user_id: int, product_counts: list[dict]) -> dict:
 	"""What this user has used of each limit, for the quota panel. A limit of 0 means unlimited and is shown as None."""
-	quota = {"products": {"used": product_count, "limit": MAX_URLS}, "api": api_budget_view(user_id), "rechecks": None}
+	by_usage = sorted(product_counts, key=lambda item: (-item["used"], item["name"].lower()))
+	products = [{"name": item["name"], "used": item["used"], "limit": MAX_URLS} for item in by_usage]
+	quota = {
+		"products": products[:MAX_PRODUCT_METERS],
+		"products_more": products[MAX_PRODUCT_METERS:],
+		"api": api_budget_view(user_id),
+		"rechecks": None,
+	}
 	if SETTINGS.rechecks_per_hour and not user_overrides_limits(user_id):
 		with connect() as connection:
 			used = auth.attempts_in_window(connection, str(user_id), "recheck", 3600)
 		quota["rechecks"] = {"used": min(used, SETTINGS.rechecks_per_hour), "limit": SETTINGS.rechecks_per_hour}
-	for item in quota.values():
+	for item in [*products, quota["api"], quota["rechecks"]]:
 		if item:
 			item["percent"] = min(100, round(100 * item["used"] / item["limit"])) if item["limit"] else 0
 	return quota
@@ -1276,7 +1295,7 @@ def index():
 		current_username=current_user()["username"],
 		accounts_enabled=not SETTINGS.is_local,
 		override_limits=user_overrides_limits(user_id),
-		quota=quota_view(user_id, max(product_counts.values(), default=0)),
+		quota=quota_view(user_id, [{"name": item["name"], "used": product_counts.get(item["id"], 0)} for item in my_lists]),
 		serpapi_ready=serpapi_ready(), 
 		unwrangle_ready=unwrangle_ready(), 
 		apify_ready=apify_ready(),
@@ -1797,6 +1816,32 @@ def cli_reset_password(arguments: list[str]) -> None:
 	print(f"Password reset for '{username}'. The account is unlocked and signed out everywhere.")
 
 
+def cli_alert(arguments: list[str]) -> None:
+	"""Post, list or remove server-wide alerts shown to every user."""
+	action = arguments[0] if arguments else ""
+	with connect() as connection:
+		if action == "add" and len(arguments) > 1:
+			try:
+				alert_id = server_alerts.add_alert(connection, " ".join(arguments[1:]))
+			except ValueError as problem:
+				raise SystemExit(str(problem))
+			print(f"Alert {alert_id} posted.")
+		elif action == "list":
+			rows = server_alerts.list_alerts(connection)
+			for row in rows:
+				print(f"{row['id']}: {row['message']}")
+			if not rows:
+				print("No alerts.")
+		elif action == "remove" and len(arguments) == 2 and arguments[1].isdigit():
+			if not server_alerts.remove_alert(connection, int(arguments[1])):
+				raise SystemExit(f"No alert {arguments[1]}.")
+			print(f"Alert {arguments[1]} removed.")
+		elif action == "clear":
+			print(f"Removed {server_alerts.clear_alerts(connection)} alert(s).")
+		else:
+			raise SystemExit('Usage: alert add "message" | alert list | alert remove <id> | alert clear')
+
+
 def register_server(running_server) -> None:
 	"""Keep the werkzeug server so tab-close shutdown (local mode) can stop it."""
 	global server
@@ -1971,8 +2016,10 @@ def run_cli_command(command: str, arguments: list[str]) -> None:
 		cli_create_admin(arguments)
 	elif command == "reset-password":
 		cli_reset_password(arguments)
+	elif command == "alert":
+		cli_alert(arguments)
 	else:
-		raise SystemExit(f"Unknown command '{command}'. Available: init-secret, create-admin, reset-password, make-cert, backup")
+		raise SystemExit(f"Unknown command '{command}'. Available: init-secret, create-admin, reset-password, make-cert, backup, alert")
 
 
 init_db()

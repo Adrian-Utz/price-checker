@@ -226,3 +226,16 @@ Things to know
 
 # [v0.1.5](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.5)
 - Added a front end list editor that allows you to move, copy, and delete items in mass. Moved the delete key to the list tab and changed it so local mode has access to the editor as well. On LAN or online mode only Admins and sub-admins have access to the list page. Added copying selected items and their price history between lists.
+
+# [v0.1.6](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.6)
+- Fixed a bug where the status panel wasn't showing all products in a assigned list. Each list now has its own product meter. Changed the Unwrangle bar to a credit ammount. All alerts now originate from one place. Added the ability to dismiss alerts. Added server wide alerts the admin can send out from the command line. (Check the readme for more details.) Server alerts cannot be dismissed unlike the other alerts. (Alert dismissal is stored in the browser, not per account.)
+
+| **Alert** | **After Dismissing** |
+| --- | --- |
+| Message (e.g. "Saved", "Scan complete.", errors) | Gone for that page view only. These aren't remembered. They come from the page's ?message= link, so reloading that same URL shows it again. A normal visit to the page doesn't. |
+| Connection warnings (e.g. "not encrypted") | Stay hidden until the browser is closed and reopened. Then they return. |
+| Setup steps ("set SERPAPI_API_KEY…") | Stay hidden until the browser is closed and reopened. Then they return. |
+| "Use responsibly" notice | Same as setup steps. |
+| Server alerts from the command line | Can't be dismissed. |
+
+- Confirmation for deletion of lists and items is now handled in a in-page dialog the browser can't suppress.[confirm.js](static\confirm.js) now handles confirmation dialog, item and saved-store deletion, move and copy confirmations, and the "select at least one item" notice. User deletion now shows dialog too. 

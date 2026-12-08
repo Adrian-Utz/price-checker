@@ -316,12 +316,23 @@ h1 {
     background: var(--accent);
 }
 
-.unwrangle-usage::-webkit-meter-optimum-value {
-    background: var(--accent-dark);
+.unwrangle-usage {
+    font: .85rem system-ui, sans-serif;
 }
 
-.unwrangle-usage::-moz-meter-bar {
-    background: var(--accent-dark);
+.alerts { display: grid; gap: 8px; }
+
+.alerts[hidden] { display: none; }
+
+.alerts .notice { align-items: flex-start; display: flex; gap: 12px; justify-content: space-between; }
+
+.alert-dismiss {
+    background: transparent;
+    color: inherit;
+    flex: none;
+    font-size: 1.2rem;
+    line-height: 1;
+    padding: 0 6px;
 }
 
 .header-actions {
@@ -500,13 +511,25 @@ input[type=password], input[type=number] {
 
 .quota-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 
-.quota-item { display: flex; flex-direction: column; font: .9rem system-ui, sans-serif; gap: 4px; }
+.quota-item { display: flex; flex-direction: column; font: .9rem system-ui, sans-serif; gap: 4px; min-width: 0; }
 
-.quota-label { font-weight: 600; }
+.quota-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .quota-meter { height: 10px; width: 100%; }
 
 .quota-high { accent-color: #b3261e; }
+
+.quota-more summary { cursor: pointer; font-weight: 600; }
+
+.quota-table { border-collapse: collapse; display: block; max-height: 180px; overflow-y: auto; table-layout: auto; width: 100%; }
+
+.quota-table th, .quota-table td { border: 0; padding: 3px 6px; text-align: left; }
+
+.quota-table th:nth-child(1) { color: inherit; font-size: inherit; letter-spacing: normal; max-width: 14rem; overflow: hidden; text-align: left; text-overflow: ellipsis; text-transform: none; white-space: nowrap; width: auto; }
+
+.quota-table td { text-align: right; white-space: nowrap; }
+
+.quota-table tr.quota-high { color: #b3261e; font-weight: 600; }
 
 .user-bar {
     align-items: center;
@@ -1018,3 +1041,11 @@ th {
 
 .list-filter { align-items: center; display: flex; gap: 8px; margin: 8px 0 12px; }
 .list-filter label { margin: 0; }
+
+.confirm-dialog { background: var(--surface, #fff); border: 1px solid var(--border); color: inherit; max-width: min(460px, 90vw); padding: 20px; }
+
+.confirm-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+
+.confirm-message { font: 1rem/1.45 system-ui, sans-serif; margin: 0 0 16px; overflow-wrap: anywhere; }
+
+.confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
