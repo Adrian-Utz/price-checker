@@ -17,7 +17,7 @@ os.environ["PRICE_CHECKER_DEV_DB"] = str(_TEST_DIR / "import.dev.sqlite3")
 @pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
 	"""Give every test its own empty, migrated database."""
-	import main
+	from app import runtime as main
 	import utils.database as database
 
 	path = tmp_path / "test.sqlite3"

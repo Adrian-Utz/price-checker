@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from main import cache_is_fresh, ensure_success_status, local_calendar_date, normalize_url, parse_price, price_chart, product_query
+from app.runtime import cache_is_fresh, ensure_success_status, local_calendar_date, normalize_url, parse_price, price_chart, product_query
 from api_clients.serpapi_client import SerpApiClient, SerpApiError, product_bulk_price, product_price, product_reference
 from api_clients.unwrangle_client import product_bulk_price as unwrangle_bulk_price
 from api_clients.unwrangle_client import UnwrangleClient
@@ -13,7 +13,7 @@ from api_clients.unwrangle_client import UnwrangleClient
 
 def setup_module():
     """Configure test environment by enabling Flask testing mode."""
-    from main import app
+    from app.runtime import app
 
     app.testing = True
 
@@ -202,7 +202,7 @@ def test_lowes_provider_reads_numeric_price(monkeypatch):
 
 
 def test_lowes_unwrangle_extracts_bulk_product_discount(monkeypatch):
-    from main import app, connect, refresh_product
+    from app.runtime import app, connect, refresh_product
     from utils.dev_responses import replay_dev_response
 
     url = "https://www.lowes.com/pd/Example-Product/123456"
@@ -231,7 +231,7 @@ def test_lowes_unwrangle_extracts_bulk_product_discount(monkeypatch):
             (url,),
         ).lastrowid
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: client.product(url))
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: client.product(url))
     refresh_product(product)
     with connect() as connection:
         saved = connection.execute("SELECT price, bulk_price, bulk_quantity FROM products WHERE id = ?", (product_id,)).fetchone()
@@ -395,7 +395,7 @@ def test_serpapi_account_usage_reads_remaining_searches(monkeypatch):
 
 def test_fetch_product_caches_unwrangle_remaining_credits(monkeypatch):
     """Test that fetch_product caches remaining Unwrangle credits from the API response."""
-    import main
+    from app import runtime as main
 
     monkeypatch.setenv("PRICE_CHECKER_API_PROVIDER", "unwrangle")
     monkeypatch.setenv("UNWRANGLE_API_KEY", "test-key")
@@ -414,7 +414,7 @@ def test_fetch_product_caches_unwrangle_remaining_credits(monkeypatch):
 
 def test_home_page_displays_provider_usage(monkeypatch):
     """Verify that home page displays API usage statistics for SerpApi and Unwrangle."""
-    import main
+    from app import runtime as main
 
     monkeypatch.setattr(main, "serpapi_ready", lambda: True)
     monkeypatch.setattr(main, "unwrangle_ready", lambda: True)
@@ -430,7 +430,7 @@ def test_home_page_displays_provider_usage(monkeypatch):
 
 def test_home_page_explains_missing_api_setup(monkeypatch):
     """Test that home page displays helpful message when required API keys are not configured."""
-    from main import app
+    from app.runtime import app
 
     monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     response = app.test_client().get("/")
@@ -441,11 +441,11 @@ def test_home_page_explains_missing_api_setup(monkeypatch):
 
 def test_settings_form_persists_store_ids(monkeypatch, tmp_path):
     """Verify that .env settings form correctly persists and reloads environment variables."""
-    from main import app, ENV_FILE, read_env_file_text
+    from app.runtime import app, ENV_FILE, read_env_file_text
 
     env_file = tmp_path / ".env"
     env_file.write_text("SERPAPI_API_KEY=test-key\n", encoding="utf-8")
-    monkeypatch.setattr("main.ENV_FILE", env_file)
+    monkeypatch.setattr("app.runtime.ENV_FILE", env_file)
     response = app.test_client().post("/settings/env", data={
         "csrf_token": "test",
         "env_content": read_env_file_text(),
@@ -457,7 +457,7 @@ def test_settings_form_persists_store_ids(monkeypatch, tmp_path):
 
 def test_saving_env_file_keeps_only_one_trailing_newline(monkeypatch, tmp_path):
     """Test that saving .env file normalizes line endings and maintains single trailing newline."""
-    import main
+    from app import runtime as main
 
     env_file = tmp_path / ".env"
     monkeypatch.setattr(main, "ENV_FILE", env_file)
@@ -472,9 +472,9 @@ def test_saving_env_file_keeps_only_one_trailing_newline(monkeypatch, tmp_path):
 
 def test_watchlist_store_selection_is_saved_per_product(monkeypatch, tmp_path):
     """Verify that users can select and save different stores for individual products in their watchlist."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
-    monkeypatch.setattr("main.DATABASE_PATH", tmp_path / "store-selection.sqlite3")
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "store-selection.sqlite3")
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -503,9 +503,9 @@ def test_watchlist_store_selection_is_saved_per_product(monkeypatch, tmp_path):
 
 def test_store_can_be_saved_with_only_store_number(monkeypatch, tmp_path):
     """Test that stores can be created with only a store_id, defaulting to generic name and location."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
-    monkeypatch.setattr("main.DATABASE_PATH", tmp_path / "number-only-store.sqlite3")
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "number-only-store.sqlite3")
     init_db()
     response = app.test_client().post("/stores/add", data={"retailer": "Walmart", "store_id": "4638"})
     assert response.status_code == 302
@@ -516,9 +516,9 @@ def test_store_can_be_saved_with_only_store_number(monkeypatch, tmp_path):
 
 def test_duplicate_url_requires_explicit_override(monkeypatch, tmp_path):
     """Verify that adding a duplicate URL is rejected unless explicitly allowed with allow_duplicate flag."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
-    monkeypatch.setattr("main.DATABASE_PATH", tmp_path / "duplicate.sqlite3")
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "duplicate.sqlite3")
     init_db()
     url = "https://www.walmart.com/ip/example/123456"
     client = app.test_client()
@@ -533,11 +533,11 @@ def test_duplicate_url_requires_explicit_override(monkeypatch, tmp_path):
 
 def test_developer_mode_scan_refetches_products_with_a_fresh_cached_price(monkeypatch, tmp_path):
     """Test that developer mode scans refetch products even when their cache is still fresh."""
-    from main import connect, init_db, run_scan
+    from app.runtime import connect, init_db, run_scan
 
-    monkeypatch.setattr("main.DATABASE_PATH", tmp_path / "dev-mode-scan.sqlite3")
-    monkeypatch.setattr("main.DEVELOPER_MODE", True)
-    monkeypatch.setattr("main.MIN_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "dev-mode-scan.sqlite3")
+    monkeypatch.setattr("app.runtime.DEVELOPER_MODE", True)
+    monkeypatch.setattr("app.runtime.MIN_DELAY_SECONDS", 0.0)
     init_db()
     fresh_checked_at = datetime.now(timezone.utc).isoformat()
     with connect() as connection:
@@ -548,7 +548,7 @@ def test_developer_mode_scan_refetches_products_with_a_fresh_cached_price(monkey
         )
 
     calls = []
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: (calls.append(url), {"price": 19.99, "currency": "USD"})[1])
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: (calls.append(url), {"price": 19.99, "currency": "USD"})[1])
     run_scan(local_id)
 
     assert calls == ["https://www.walmart.com/ip/example/123456"]
@@ -556,11 +556,11 @@ def test_developer_mode_scan_refetches_products_with_a_fresh_cached_price(monkey
 
 def test_dev_response_viewer_and_replay_are_offline(monkeypatch, tmp_path):
     """Test that developer response viewer and replay endpoints work without external API calls."""
-    from main import app, init_dev_db, record_dev_api_responses
+    from app.runtime import app, init_dev_db, record_dev_api_responses
 
     dev_database = tmp_path / "response-viewer.sqlite3"
-    monkeypatch.setattr("main.DEV_DATABASE_PATH", dev_database)
-    monkeypatch.setattr("main.DEVELOPER_MODE", True)
+    monkeypatch.setattr("app.runtime.DEV_DATABASE_PATH", dev_database)
+    monkeypatch.setattr("app.runtime.DEVELOPER_MODE", True)
     init_dev_db()
     payload = {
         "detail": {
@@ -589,24 +589,42 @@ def test_dev_response_viewer_and_replay_are_offline(monkeypatch, tmp_path):
 
 def test_dev_response_viewer_is_hidden_when_developer_mode_is_disabled(monkeypatch):
     """Verify that developer response viewer endpoints return 404 when developer mode is disabled."""
-    from main import app
+    from app.runtime import app
 
-    monkeypatch.setattr("main.DEVELOPER_MODE", False)
+    monkeypatch.setattr("app.runtime.DEVELOPER_MODE", False)
     app.testing = True
     assert app.test_client().get("/dev/responses").status_code == 404
 
 
 def test_stylesheet_is_served_from_flask_static_route():
     """Test that CSS stylesheet is correctly served from Flask static directory."""
-    from main import app
+    from app.runtime import app
 
     response = app.test_client().get("/static/stylesheet.css")
     assert response.status_code == 200
     assert b"font-family" in response.data
 
 
+def test_reorganized_static_assets_keep_legacy_urls():
+    from app.runtime import app
+
+    client = app.test_client()
+    for old_path, new_path in (
+        ("/static/stylesheet.css", "/static/css/stylesheet.css"),
+        ("/static/confirm.js", "/static/js/confirm.js"),
+    ):
+        old = client.get(old_path)
+        new = client.get(new_path)
+        assert old.status_code == new.status_code == 200
+        assert old.data == new.data
+        assert old.content_type == new.content_type
+    page = client.get("/").get_data(as_text=True)
+    assert "/static/css/stylesheet.css" in page
+    assert "/static/js/confirm.js" in page
+
+
 def test_favicon_request_returns_no_content():
-    from main import app
+    from app.runtime import app
 
     response = app.test_client().get("/favicon.ico")
     assert response.status_code == 204
@@ -615,7 +633,7 @@ def test_favicon_request_returns_no_content():
 
 def test_home_page_displays_version_number():
     """Verify that home page displays the current application version number."""
-    from main import VERSION_NUMBER, app
+    from app.runtime import VERSION_NUMBER, app
 
     response = app.test_client().get("/")
     assert response.status_code == 200
@@ -631,18 +649,18 @@ def test_dotenv_dependency_is_available():
 
 def test_open_app_browser_can_be_disabled(monkeypatch):
     """Verify that browser opening can be disabled via PRICE_CHECKER_OPEN_BROWSER environment variable."""
-    from main import open_app_browser
+    from app.runtime import open_app_browser
 
     opened = []
     monkeypatch.setenv("PRICE_CHECKER_OPEN_BROWSER", "0")
-    monkeypatch.setattr("main.webbrowser.open", lambda *args, **kwargs: opened.append(args))
+    monkeypatch.setattr("app.runtime.webbrowser.open", lambda *args, **kwargs: opened.append(args))
     open_app_browser("127.0.0.1", 5000)
     assert opened == []
 
 
 def test_app_url_uses_http_for_localhost(monkeypatch):
     """Test that app_url function defaults to http scheme for localhost addresses."""
-    from main import app_url
+    from app.runtime import app_url
 
     monkeypatch.delenv("PRICE_CHECKER_URL_SCHEME", raising=False)
     assert app_url("127.0.0.1", 5000) == "http://127.0.0.1:5000"
@@ -650,7 +668,7 @@ def test_app_url_uses_http_for_localhost(monkeypatch):
 
 def test_app_url_respects_configured_scheme(monkeypatch):
     """Verify that app_url respects the PRICE_CHECKER_URL_SCHEME environment variable."""
-    from main import app_url
+    from app.runtime import app_url
 
     monkeypatch.setenv("PRICE_CHECKER_URL_SCHEME", "https")
     assert app_url("127.0.0.1", 5000) == "https://127.0.0.1:5000"
@@ -658,7 +676,7 @@ def test_app_url_respects_configured_scheme(monkeypatch):
 
 def test_price_chart_contains_price_and_date_tooltips():
     """Test that price chart includes tooltips showing price and date information."""
-    from main import app
+    from app.runtime import app
 
     with app.app_context():
         chart = price_chart([
@@ -683,7 +701,7 @@ def test_price_chart_main_line_has_fallback_color_for_png_export():
 
 def test_price_chart_shows_bulk_price_as_a_second_series():
     """Test that price chart includes bulk price as a separate line series when available."""
-    from main import app
+    from app.runtime import app
 
     with app.app_context():
         chart = price_chart([
@@ -720,9 +738,9 @@ def test_price_chart_series_and_legend_use_matching_distinct_colors():
 
 def test_refresh_product_records_bulk_price_history(monkeypatch, tmp_path):
     """Test that refresh_product stores both regular and bulk prices in observation history."""
-    from main import connect, init_db, refresh_product
+    from app.runtime import connect, init_db, refresh_product
 
-    monkeypatch.setattr("main.DATABASE_PATH", tmp_path / "bulk-history.sqlite3")
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "bulk-history.sqlite3")
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -731,7 +749,7 @@ def test_refresh_product_records_bulk_price_history(monkeypatch, tmp_path):
         ).lastrowid
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
 
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: {
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: {
         "price": 12.5, "bulk_price": 10.0, "bulk_quantity": 3, "currency": "USD",
     })
     refresh_product(product)
@@ -745,7 +763,7 @@ def test_refresh_product_records_bulk_price_history(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("response", ["error", "missing", "bulk_only"])
 def test_refresh_preserves_last_price_when_no_regular_price_is_returned(monkeypatch, response):
-    from main import app, connect, refresh_product
+    from app.runtime import app, connect, refresh_product
 
     with connect() as connection:
         product_id = connection.execute(
@@ -761,7 +779,7 @@ def test_refresh_preserves_last_price_when_no_regular_price_is_returned(monkeypa
             return {"price": None, "bulk_price": 9.0, "bulk_quantity": 5, "currency": "USD"}
         return {}
 
-    monkeypatch.setattr("main.fetch_product", fetch)
+    monkeypatch.setattr("app.runtime.fetch_product", fetch)
     refresh_product(product)
     with connect() as connection:
         saved = connection.execute("SELECT price, bulk_price, bulk_quantity, currency, error FROM products WHERE id = ?", (product_id,)).fetchone()
@@ -783,7 +801,7 @@ def test_refresh_preserves_last_price_when_no_regular_price_is_returned(monkeypa
 
 
 def test_refresh_recovers_latest_historical_price_and_keeps_failures_retryable(monkeypatch):
-    from main import connect, refresh_product
+    from app.runtime import connect, refresh_product
     from utils.scanner import scan_products
 
     with connect() as connection:
@@ -796,7 +814,7 @@ def test_refresh_recovers_latest_historical_price_and_keeps_failures_retryable(m
             [(product_id, 8, "success", "2026-01-01"), (product_id, 7, "success", "2026-01-02"), (product_id, 1, "error", "2026-01-03")],
         )
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: {})
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: {})
     refresh_product(product)
     with connect() as connection:
         saved = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
@@ -809,7 +827,7 @@ def test_refresh_recovers_latest_historical_price_and_keeps_failures_retryable(m
 
 
 def test_refresh_without_price_history_and_later_zero_price(monkeypatch):
-    from main import connect, refresh_product
+    from app.runtime import connect, refresh_product
 
     with connect() as connection:
         product_id = connection.execute(
@@ -817,13 +835,13 @@ def test_refresh_without_price_history_and_later_zero_price(monkeypatch):
             ("https://www.walmart.com/ip/example/123456",),
         ).lastrowid
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: {})
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: {})
     refresh_product(product)
     with connect() as connection:
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     assert product["price"] is None
     assert product["error"]
-    monkeypatch.setattr("main.fetch_product", lambda url, **kwargs: {"price": 0, "currency": "USD"})
+    monkeypatch.setattr("app.runtime.fetch_product", lambda url, **kwargs: {"price": 0, "currency": "USD"})
     refresh_product(product)
     with connect() as connection:
         product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
@@ -833,7 +851,7 @@ def test_refresh_without_price_history_and_later_zero_price(monkeypatch):
 
 def test_price_chart_places_fifty_cent_price_ticks_on_left_and_dates_below():
     """Test that chart axis formatting places price ticks at 50-cent intervals on left and dates below."""
-    from main import app
+    from app.runtime import app
 
     with app.app_context():
         chart = price_chart([
@@ -887,7 +905,7 @@ def test_price_chart_labels_every_observation(count):
 
 def test_price_chart_uses_larger_familiar_ticks_for_large_prices():
     """Test that chart scaling adjusts tick intervals for larger price ranges (e.g., $25 ticks for $800+ items)."""
-    from main import app
+    from app.runtime import app
 
     with app.app_context():
         chart = price_chart([
@@ -903,10 +921,10 @@ def test_price_chart_uses_larger_familiar_ticks_for_large_prices():
 
 def test_chart_window_limits_dense_date_range_to_notable_changes(monkeypatch, tmp_path):
     """Test that chart windowing shows only prices that changed, hiding consecutive identical values."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
     db_path = tmp_path / "chart-window.sqlite3"
-    monkeypatch.setattr("main.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", db_path)
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -945,10 +963,10 @@ def test_chart_window_limits_dense_date_range_to_notable_changes(monkeypatch, tm
 
 def test_chart_window_collapses_unchanged_prices(monkeypatch, tmp_path):
     """Test that chart aggregates consecutive observations with identical prices into single data points."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
     db_path = tmp_path / "flat-chart-window.sqlite3"
-    monkeypatch.setattr("main.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", db_path)
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -973,7 +991,7 @@ def test_price_chart_is_empty_without_successful_prices():
 
 def test_watchlist_collapses_price_history_by_default(monkeypatch):
     """Test that watchlist view collapses price history by default, requiring user action to expand."""
-    from main import app, connect
+    from app.runtime import app, connect
 
     monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     with connect() as connection:
@@ -989,21 +1007,25 @@ def test_watchlist_collapses_price_history_by_default(monkeypatch):
 
 def test_home_page_sends_shutdown_beacon_on_tab_close(monkeypatch):
     """Test that home page includes JavaScript to send shutdown beacon when user closes the browser tab."""
-    from main import app
+    from app.runtime import app
 
     monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     response = app.test_client().get("/")
     assert response.status_code == 200
-    assert b"navigator.sendBeacon" in response.data
-    assert b"/shutdown" in response.data
+    assert b"js/localshutdown.js" in response.data
+    assert b'data-shutdown-url="/shutdown"' in response.data
+    script = app.test_client().get("/static/js/localshutdown.js")
+    script_text = script.get_data(as_text=True)
+    script.close()
+    assert "navigator.sendBeacon" in script_text
 
 
 def test_shutdown_endpoint_schedules_local_server_shutdown(monkeypatch):
     """Test that shutdown endpoint schedules the server to shut down gracefully."""
-    from main import app
+    from app.runtime import app
 
     scheduled = []
-    monkeypatch.setattr("main.schedule_shutdown", lambda: scheduled.append(True))
+    monkeypatch.setattr("app.runtime.schedule_shutdown", lambda: scheduled.append(True))
     response = app.test_client().post("/shutdown")
     assert response.status_code == 204
     assert scheduled == [True]
@@ -1011,19 +1033,19 @@ def test_shutdown_endpoint_schedules_local_server_shutdown(monkeypatch):
 
 def test_shutdown_endpoint_rejects_non_local_request(monkeypatch):
     """Verify that shutdown endpoint rejects requests from non-localhost sources for security."""
-    from main import app
+    from app.runtime import app
 
-    monkeypatch.setattr("main.schedule_shutdown", lambda: pytest.fail("remote shutdown must not be scheduled"))
+    monkeypatch.setattr("app.runtime.schedule_shutdown", lambda: pytest.fail("remote shutdown must not be scheduled"))
     response = app.test_client().post("/shutdown", environ_base={"REMOTE_ADDR": "192.0.2.10"})
     assert response.status_code == 403
 
 
 def test_history_modal_lists_past_prices(monkeypatch, tmp_path):
     """Test that history modal displays past price observations with dates and includes chart export options."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
     db_path = tmp_path / "history.sqlite3"
-    monkeypatch.setattr("main.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", db_path)
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -1044,19 +1066,22 @@ def test_history_modal_lists_past_prices(monkeypatch, tmp_path):
     assert b'class="history-list"' in response.data
     assert b"Download PNG" in response.data
     assert b"Entire history" in response.data
-    assert b"?all=1" in response.data
-    assert b"exportChartImage" in response.data
-    assert b"const exportScale = 4" in response.data
+    script = app.test_client().get("/static/js/imagedownloading.js")
+    script_text = script.get_data(as_text=True)
+    script.close()
+    assert "?all=1" in script_text
+    assert "const exportScale = 4" in script_text
+    assert b"js/imagedownloading.js" in response.data
     assert b"$10.00 on 2026-08-21 12:30 UTC" in response.data
     assert b"$12.50 on 2026-08-20 12:30 UTC" in response.data
 
 
 def test_json_export_includes_watchlist_and_history(monkeypatch, tmp_path):
     """Test that JSON export includes current watchlist and full price history with proper structure."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
     db_path = tmp_path / "json-export.sqlite3"
-    monkeypatch.setattr("main.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", db_path)
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -1081,10 +1106,10 @@ def test_json_export_includes_watchlist_and_history(monkeypatch, tmp_path):
 
 def test_csv_export_includes_watchlist_and_history(monkeypatch, tmp_path):
     """Test that CSV export includes current watchlist and price history with proper column formatting."""
-    from main import app, connect, init_db
+    from app.runtime import app, connect, init_db
 
     db_path = tmp_path / "csv-export.sqlite3"
-    monkeypatch.setattr("main.DATABASE_PATH", db_path)
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", db_path)
     init_db()
     with connect() as connection:
         product_id = connection.execute(
@@ -1109,7 +1134,7 @@ def test_csv_export_includes_watchlist_and_history(monkeypatch, tmp_path):
 
 def test_home_page_has_env_editor_button():
     """Verify that home page displays a button for editing environment variables."""
-    from main import app
+    from app.runtime import app
 
     response = app.test_client().get("/")
     assert response.status_code == 200
@@ -1118,10 +1143,10 @@ def test_home_page_has_env_editor_button():
 
 def test_save_env_file_updates_env(monkeypatch, tmp_path):
     """Test that saving environment variables via form updates the .env file and reloads settings."""
-    from main import app
+    from app.runtime import app
 
     env_file = tmp_path / ".env"
-    monkeypatch.setattr("main.ENV_FILE", env_file)
+    monkeypatch.setattr("app.runtime.ENV_FILE", env_file)
     response = app.test_client().post(
         "/settings/env",
         data={"env_content": "SERPAPI_API_KEY=test-key"},
@@ -1134,7 +1159,7 @@ def test_save_env_file_updates_env(monkeypatch, tmp_path):
 
 def test_api_usage_meter_shows_counts_on_hover_and_fills_by_usage(monkeypatch):
     """Test that API usage meter displays counts on hover and fills proportionally to usage percentage."""
-    import main
+    from app import runtime as main
 
     monkeypatch.setattr(main.app, "testing", True)
     monkeypatch.setattr(main, "serpapi_ready", lambda: True)
@@ -1163,7 +1188,7 @@ def test_api_usage_meter_shows_counts_on_hover_and_fills_by_usage(monkeypatch):
 
 def test_unwrangle_usage_baseline_moves_up_when_balance_increases(monkeypatch):
     """Test that Unwrangle usage baseline adjusts when account balance increases after a refund."""
-    import main
+    from app import runtime as main
 
     monkeypatch.setattr(main.app, "testing", True)
     monkeypatch.setitem(main.api_usage, "unwrangle_starting_credits", 80)

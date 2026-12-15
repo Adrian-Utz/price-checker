@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import main
+from app import runtime as main
 from utils import schedules
 from utils.database import connect
 from utils.lists import create_list

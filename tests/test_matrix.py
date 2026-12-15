@@ -6,7 +6,7 @@ import time
 import pytest
 from flask.testing import FlaskClient
 
-import main
+from app import runtime as main
 from utils.config import ConfigError, load_settings, startup_errors
 from utils.database import connect
 from utils.lists import ensure_personal_list
@@ -15,7 +15,7 @@ from utils.users import create_user
 
 PASSWORD = "cave johnsons correct horse battery"
 HOST = "prices.example.com"
-OPEN_ENDPOINTS = {"login", "register", "static", "healthz", "favicon"}
+OPEN_ENDPOINTS = {"login", "register", "static", "legacy_static", "healthz", "favicon"}
 
 
 @pytest.fixture(params=["lan", "public"])
@@ -102,9 +102,14 @@ def test_open_endpoints_work_without_login(hosted):
 	#Test the /healthz endpoint
 	assert hosted().get("/healthz").status_code == 200
 	#Test the /login endpoint
-	assert hosted().get("/login").status_code == 200
+	login = hosted().get("/login")
+	assert login.status_code == 200
+	assert "/static/css/stylesheet.css" in login.get_data(as_text=True)
+	assert "/static/js/confirm.js" in login.get_data(as_text=True)
 	# The browser can request the empty favicon without signing in.
 	assert hosted().get("/favicon.ico").status_code == 204
+	for path in ("/static/stylesheet.css", "/static/confirm.js", "/static/css/stylesheet.css", "/static/js/confirm.js"):
+		assert hosted().get(path).status_code == 200
 
 
 def test_anonymous_requests_never_leak_watchlist_data(hosted):
@@ -260,7 +265,7 @@ def test_no_tab_close_beacon_or_env_editor_in_the_page(hosted):
 	#Get the content of the roo users page
 	body = hosted("root").get("/").get_data(as_text=True)
 	#Assert that "sendBeacon" or "env-editor" is not present in the body
-	assert "sendBeacon" not in body
+	assert "js/localshutdown.js" not in body
 	assert "env-editor" not in body
 
 

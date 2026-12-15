@@ -6,7 +6,9 @@ import sqlite3
 Shared watchlists. Products and saved stores belong to a list, and every user assigned to a list sees the same items,
 so an edit made by one member (store, provider) is seen by all of them. Only administrators change list membership.
 
-
+Written by: AJ Utz
+Written on: 11/6/2026
+Latest Update: 12/15/2026
 """
 
 MAX_LIST_NAME_LENGTH = 60
@@ -37,6 +39,24 @@ def delete_list(connection: sqlite3.Connection, list_id: int) -> None:
 		raise ValueError("That list does not exist.")
 
 
+def product_limit(connection: sqlite3.Connection, list_id: int, default: int) -> int:
+	row = connection.execute("SELECT max_products FROM lists WHERE id = ?", (list_id,)).fetchone()
+	if row is None:
+		raise ValueError("That list does not exist.")
+	return row["max_products"] if row["max_products"] is not None else default
+
+
+def set_product_limit(connection: sqlite3.Connection, list_id: int, value: str) -> None:
+	if value == "":
+		limit = None
+	elif not value.isascii() or not value.isdigit() or len(value) > 19 or not 1 <= int(value) <= 9223372036854775807:
+		raise ValueError("Enter a positive whole number for the item limit, or leave it blank to use the default.")
+	else:
+		limit = int(value)
+	if connection.execute("UPDATE lists SET max_products = ? WHERE id = ?", (limit, list_id)).rowcount == 0:
+		raise ValueError("That list does not exist.")
+
+
 def transfer_products(connection: sqlite3.Connection, source_id: int, destination_id: int, product_ids: list[int], *, max_products: int, copy: bool) -> None:
 	"""Move or copy products and their histories, preserving their saved stores."""
 	connection.execute("BEGIN IMMEDIATE")
@@ -44,12 +64,9 @@ def transfer_products(connection: sqlite3.Connection, source_id: int, destinatio
 		raise ValueError("Choose a different destination list.")
 	if not product_ids:
 		raise ValueError(f"Select at least one item to {'copy' if copy else 'move'}.")
-	if len(product_ids) > max_products:
-		raise ValueError(f"A list can contain at most {max_products} items.")
 	if not connection.execute("SELECT 1 FROM lists WHERE id = ?", (source_id,)).fetchone():
 		raise ValueError("The source list does not exist.")
-	if not connection.execute("SELECT 1 FROM lists WHERE id = ?", (destination_id,)).fetchone():
-		raise ValueError("The destination list does not exist.")
+	max_products = product_limit(connection, destination_id, max_products)
 	placeholders = ",".join("?" for _ in product_ids)
 	products = connection.execute(
 		f"SELECT id, source, store_id FROM products WHERE list_id = ? AND id IN ({placeholders})",
@@ -117,7 +134,7 @@ def remove_member(connection: sqlite3.Connection, list_id: int, user_id: int) ->
 def all_lists(connection: sqlite3.Connection) -> list[dict]:
 	"""Every list with its members and item count, for the administrator's page."""
 	lists = []
-	for row in connection.execute("SELECT id, name FROM lists ORDER BY name COLLATE NOCASE"):
+	for row in connection.execute("SELECT id, name, max_products FROM lists ORDER BY name COLLATE NOCASE"):
 		members = connection.execute(
 			"SELECT u.id, u.username FROM list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? ORDER BY u.username COLLATE NOCASE",
 			(row["id"],),
@@ -126,13 +143,13 @@ def all_lists(connection: sqlite3.Connection) -> list[dict]:
 			"SELECT id, title, url, source, store_id FROM products WHERE list_id = ? ORDER BY COALESCE(NULLIF(title, ''), url) COLLATE NOCASE, id",
 			(row["id"],),
 		).fetchall()
-		lists.append({"id": row["id"], "name": row["name"], "members": [dict(m) for m in members], "product_count": len(products), "products": products})
+		lists.append({"id": row["id"], "name": row["name"], "max_products": row["max_products"], "members": [dict(m) for m in members], "product_count": len(products), "products": products})
 	return lists
 
 
 def lists_for_user(connection: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:
 	return connection.execute(
-		f"SELECT id, name FROM lists WHERE id IN ({MEMBER_LISTS_SQL}) ORDER BY name COLLATE NOCASE", (user_id,)
+		f"SELECT id, name, max_products FROM lists WHERE id IN ({MEMBER_LISTS_SQL}) ORDER BY name COLLATE NOCASE", (user_id,)
 	).fetchall()
 
 

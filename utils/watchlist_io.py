@@ -201,11 +201,12 @@ def merge_watchlist(connection: sqlite3.Connection, list_id: int, products: list
 	if len(products) > MAX_IMPORT_PRODUCTS:
 		raise ValueError(f"That file has more than {MAX_IMPORT_PRODUCTS} products.")
 	result = {"added": 0, "merged": 0, "observations": 0, "skipped": 0, "over_limit": 0}
+	existing_rows = connection.execute("SELECT id, url, store_id FROM products WHERE list_id = ?", (list_id,)).fetchall()
 	existing = {
 		(row["url"], row["store_id"] or ""): row["id"]
-		for row in connection.execute("SELECT id, url, store_id FROM products WHERE list_id = ?", (list_id,))
+		for row in existing_rows
 	}
-	total = len(existing)
+	total = len(existing_rows)
 	for product in products:
 		if not isinstance(product, dict):
 			result["skipped"] += 1

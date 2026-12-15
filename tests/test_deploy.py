@@ -1,15 +1,153 @@
 import dataclasses
+import os
 import re
+import runpy
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-import main
+from app import runtime as main
+from app import cli as admin_cli
 from utils.database import backup_database, connect
 from utils.users import create_user
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_admin_console_runs_commands_and_recovers_from_errors(monkeypatch, capsys):
+	commands = iter(['alert add "Maintenance tonight"', 'alert "', "unknown", "help", "exit"])
+	monkeypatch.setattr("builtins.input", lambda prompt: next(commands))
+	calls = []
+
+	def run(command, arguments):
+		calls.append((command, arguments))
+		if command == "unknown":
+			raise SystemExit("Unknown command")
+
+	monkeypatch.setattr(admin_cli, "run_cli_command", run)
+	admin_cli.admin_console()
+	assert calls == [("alert", ["add", "Maintenance tonight"]), ("unknown", [])]
+	output = capsys.readouterr()
+	assert "Commands:" in output.out
+	assert "Invalid command:" in output.err
+	assert "Unknown command" in output.err
+
+
+def test_admin_console_executes_real_commands(tmp_path):
+	env = {key: value for key, value in os.environ.items() if not key.startswith("PRICE_CHECKER_")}
+	env.update({
+		"PRICE_CHECKER_MODE": "local",
+		"PRICE_CHECKER_DATA_DIR": str(tmp_path),
+		"PRICE_CHECKER_DB": str(tmp_path / "app.sqlite3"),
+		"PRICE_CHECKER_DEV_DB": str(tmp_path / "dev.sqlite3"),
+	})
+	prefix = "import dotenv; dotenv.load_dotenv = lambda *a, **k: False; "
+	bootstrap = "import runpy, sys; sys.argv = ['main.py', '--admin-console']; runpy.run_module('main', run_name='__main__')"
+	result = subprocess.run(
+		[sys.executable, "-c", prefix + bootstrap],
+		cwd=ROOT, env=env, input='alert add "Maintenance tonight"\nalert list\nexit\n',
+		capture_output=True, text=True, timeout=30,
+	)
+	assert result.returncode == 0, result.stderr
+	assert "Maintenance tonight" in result.stdout
+	with sqlite3.connect(tmp_path / "app.sqlite3") as connection:
+		assert connection.execute("SELECT message FROM server_alerts").fetchone()[0] == "Maintenance tonight"
+
+
+def test_cli_mode_starts_server_even_if_console_launch_fails(monkeypatch, capsys):
+	calls = []
+	monkeypatch.setattr(sys, "argv", ["main.py", "cli"])
+	monkeypatch.setattr(main, "enforce_startup_requirements", lambda: calls.append("check"))
+
+	def launch():
+		calls.append("launch")
+		raise OSError("no desktop")
+
+	monkeypatch.setattr(admin_cli, "launch_admin_console", launch)
+	monkeypatch.setattr(main, "serve", lambda *args, **kwargs: calls.append("serve"))
+	runpy.run_path(str(ROOT / "main.py"), run_name="__main__")
+	assert calls == ["check", "launch", "serve"]
+	assert "no desktop" in capsys.readouterr().err
+
+
+def test_cli_mode_checks_startup_before_launch(monkeypatch):
+	monkeypatch.setattr(sys, "argv", ["main.py", "cli"])
+	monkeypatch.setattr(main, "enforce_startup_requirements", lambda: (_ for _ in ()).throw(SystemExit("not configured")))
+	monkeypatch.setattr(admin_cli, "launch_admin_console", lambda: pytest.fail("console launched"))
+	with pytest.raises(SystemExit, match="not configured"):
+		runpy.run_path(str(ROOT / "main.py"), run_name="__main__")
+
+
+def test_linux_console_launch_uses_current_python_and_directory(monkeypatch):
+	monkeypatch.setattr(admin_cli.sys, "platform", "linux")
+	monkeypatch.setenv("DISPLAY", ":0")
+	monkeypatch.setattr(admin_cli.shutil, "which", lambda name: "/usr/bin/xterm" if name == "xterm" else None)
+	calls = []
+	def launch(command, **kwargs):
+		calls.append((command, kwargs))
+		return SimpleNamespace(wait=lambda timeout: 0)
+	monkeypatch.setattr(admin_cli.subprocess, "Popen", launch)
+	admin_cli.launch_admin_console()
+	assert calls == [(["/usr/bin/xterm", "-e", sys.executable, str(ROOT / "main.py"), "--admin-console"], {"cwd": ROOT})]
+
+
+def test_linux_console_reports_missing_desktop(monkeypatch):
+	monkeypatch.setattr(admin_cli.sys, "platform", "linux")
+	monkeypatch.delenv("DISPLAY", raising=False)
+	monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+	with pytest.raises(RuntimeError, match="graphical desktop"):
+		admin_cli.launch_admin_console()
+
+
+def test_windows_console_uses_new_console(monkeypatch):
+	monkeypatch.setattr(admin_cli.sys, "platform", "win32")
+	monkeypatch.setattr(admin_cli.subprocess, "CREATE_NEW_CONSOLE", 0x10, raising=False)
+	calls = []
+	monkeypatch.setattr(admin_cli.subprocess, "Popen", lambda command, **kwargs: calls.append((command, kwargs)))
+	admin_cli.launch_admin_console()
+	assert calls == [([sys.executable, str(ROOT / "main.py"), "--admin-console"], {"cwd": ROOT, "creationflags": 0x10})]
+
+
+def test_macos_console_passes_environment_privately(monkeypatch):
+	import json
+	import socket
+	import tempfile
+	import threading
+
+	calls = []
+	class Listener:
+		def bind(self, path): calls.append(("bind", path))
+		def listen(self, count): pass
+		def settimeout(self, timeout): pass
+		def accept(self): return Connection(), None
+		def close(self): pass
+	class Connection:
+		def __enter__(self): return self
+		def __exit__(self, *args): pass
+		def sendall(self, data): calls.append(("environment", json.loads(data)))
+	class Directory:
+		name = "/tmp/private-console"
+		def cleanup(self): calls.append(("cleanup",))
+	monkeypatch.setenv("PRICE_CHECKER_TEST_SECRET", "not-for-command-line")
+	monkeypatch.setattr(socket, "AF_UNIX", 1, raising=False)
+	monkeypatch.setattr(socket, "socket", lambda *args: Listener())
+	monkeypatch.setattr(tempfile, "TemporaryDirectory", lambda **kwargs: Directory())
+	monkeypatch.setattr(threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))
+	def run(command, **kwargs):
+		calls.append(("osascript", command))
+		return SimpleNamespace(returncode=0, stderr="")
+	monkeypatch.setattr(admin_cli.subprocess, "run", run)
+	admin_cli._launch_macos_console(["python", "main.py", "--admin-console"])
+	script = next(call[1] for call in calls if call[0] == "osascript")
+	payload = next(call[1] for call in calls if call[0] == "environment")
+	assert "not-for-command-line" not in str(script)
+	assert payload["env"]["PRICE_CHECKER_TEST_SECRET"] == "not-for-command-line"
+	assert payload["cwd"] == str(ROOT)
+	assert ("cleanup",) in calls
 
 
 def test_backup_is_a_consistent_copy_and_old_ones_are_pruned(isolated_database):
@@ -40,6 +178,50 @@ def test_backup_cli_command(isolated_database, capsys):
 	main.run_cli_command("backup", ["3"])
 	#Assert that the backup written to the correct location
 	assert "Backup written to" in capsys.readouterr().out
+
+
+def test_entry_points_preserve_cli_and_startup_checks(tmp_path):
+	env = {key: value for key, value in os.environ.items() if not key.startswith("PRICE_CHECKER_")}
+	env.update({
+		"PRICE_CHECKER_MODE": "lan",
+		"PRICE_CHECKER_DATA_DIR": str(tmp_path),
+		"PRICE_CHECKER_DB": str(tmp_path / "app.sqlite3"),
+		"PRICE_CHECKER_DEV_DB": str(tmp_path / "dev.sqlite3"),
+	})
+	prefix = "import dotenv; dotenv.load_dotenv = lambda *a, **k: False; "
+	cli = subprocess.run(
+		[sys.executable, "-c", prefix + "import runpy, sys; sys.argv = ['main.py', 'alert', 'list']; runpy.run_module('main', run_name='__main__')"],
+		cwd=ROOT, env=env, capture_output=True, text=True,
+	)
+	assert cli.returncode == 0, cli.stderr
+	assert "No alerts." in cli.stdout
+	startup = subprocess.run(
+		[sys.executable, "-c", prefix + "import wsgi"],
+		cwd=ROOT, env=env, capture_output=True, text=True,
+	)
+	assert startup.returncode != 0
+	assert "Cannot start in lan mode" in startup.stderr
+
+
+def test_wsgi_and_main_expose_same_app():
+	import main as entrypoint
+	import wsgi
+
+	assert entrypoint.app is main.app is wsgi.app
+
+
+@pytest.mark.parametrize("module", ["app.security", "app.routes.admin", "app.scheduler", "app.cli"])
+def test_application_modules_can_be_imported_first(module, tmp_path):
+	env = {key: value for key, value in os.environ.items() if not key.startswith("PRICE_CHECKER_")}
+	env.update({
+		"PRICE_CHECKER_MODE": "local",
+		"PRICE_CHECKER_DATA_DIR": str(tmp_path),
+		"PRICE_CHECKER_DB": str(tmp_path / "app.sqlite3"),
+		"PRICE_CHECKER_DEV_DB": str(tmp_path / "dev.sqlite3"),
+	})
+	command = "import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import importlib; importlib.import_module(" + repr(module) + ")"
+	result = subprocess.run([sys.executable, "-c", command], cwd=ROOT, env=env, capture_output=True, text=True)
+	assert result.returncode == 0, result.stderr
 
 
 def test_public_mode_env_file_never_writes_blank_api_keys(monkeypatch, tmp_path):

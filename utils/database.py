@@ -14,7 +14,7 @@ Written on: 10/12/2026
 Written by: AJ Utz
 """
 
-# Loaded here too because main.py imports this module before it loads .env itself.
+# Loaded here too because the application imports this module before it loads .env itself.
 load_env_file()
 SETTINGS = load_settings()
 DATABASE_PATH = SETTINGS.database_path

@@ -2,7 +2,7 @@
 <!--
 Shared layout for the sign-in, registration, account and user-management pages.
 
-Last Update: 11/4/2026
+Last Update: 12/10/2026
 Written on: 10/23/2026
 Written by: AJ Utz
 -->
@@ -11,8 +11,10 @@ Written by: AJ Utz
 	<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>{% block title %}Price Checker{% endblock %}</title>
 	<script nonce="{{ csp_nonce }}">document.documentElement.dataset.theme = localStorage.getItem("price-checker-theme") || "default";</script>
-	<link rel="stylesheet" href="{{ url_for('static', filename='stylesheet.css') }}">
-	<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
+	<link rel="stylesheet" href="{{ url_for('static', filename='css/stylesheet.css') }}">
+	<script src="{{ url_for('static', filename='js/confirm.js') }}" defer></script>
+	<script src="{{ url_for('static', filename='js/alerts.js') }}" defer></script>
+	<script src="{{ url_for('static', filename='js/selectonfocus.js') }}" defer></script>
 </head>
 <body class="auth-page">
 	<header>
@@ -22,12 +24,7 @@ Written by: AJ Utz
 		</div>
 		{% block header_links %}{% endblock %}
 	</header>
-	{% include '_banner.html' %}
+	{% include 'components/_banner.html' %}
 	{% block content %}{% endblock %}
-	<script nonce="{{ csp_nonce }}">
-		document.addEventListener("focusin", function (event) {
-			if (event.target.matches("[data-select-on-focus]")) { event.target.select(); }
-		});
-	</script>
 </body>
 </html>

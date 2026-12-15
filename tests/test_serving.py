@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 from cryptography import x509
 
-import main
+from app import runtime as main
 from utils import serving
 from utils.config import load_settings, startup_errors
 from utils.database import connect

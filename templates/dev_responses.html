@@ -1,7 +1,7 @@
 <!--
-Login page
+Take a look at recent API responces.
 
-Last Update: 11/2/2026
+Last Update: 12/10/2026
 Written on: 10/23/2026
 Written by: AJ Utz
 -->
@@ -11,7 +11,9 @@ Written by: AJ Utz
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>API Response Lab | Price Checker</title>
   <script nonce="{{ csp_nonce }}">document.documentElement.dataset.theme = localStorage.getItem("price-checker-theme") || "default";</script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='stylesheet.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/stylesheet.css') }}">
+  <script src="{{ url_for('static', filename='js/themechange.js') }}" defer></script>
+  {% if auto_shutdown %}<script src="{{ url_for('static', filename='js/localshutdown.js') }}" data-shutdown-url="{{ url_for('shutdown') }}" defer></script>{% endif %}
 </head>
 <body>
   <header>
@@ -29,7 +31,6 @@ Written by: AJ Utz
         <option value="midnight">Midnight</option>
         <option value="neon">Neon</option>
         <option value="royal-purple">Royal Purple</option>
-        <option value="sun">Sun</option>
       </select>
     </div>
   </header>
@@ -97,36 +98,4 @@ Written by: AJ Utz
     </section>
   </main>
 </body>
-{% if auto_shutdown %}
-<script nonce="{{ csp_nonce }}">
-	//Local server shutdown request when user closes page
-    window.addEventListener("pagehide", function (event) {
-        if (!event.persisted) {
-            navigator.sendBeacon("{{ url_for('shutdown') }}");
-        }
-    });
-</script>
-{% endif %}
-<script nonce="{{ csp_nonce }}">
-  const themeSelect = document.getElementById("theme-select");
-  const savedTheme = localStorage.getItem("price-checker-theme") || "default";
-
-  document.documentElement.dataset.theme = savedTheme;
-  themeSelect.value = savedTheme;
-
-  themeSelect.addEventListener("change", function () {
-    const root = document.documentElement;
-    const value = this.value;
-    const applyTheme = () => { root.dataset.theme = value; };
-    localStorage.setItem("price-checker-theme", value);
-    if (document.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      document.startViewTransition(applyTheme);
-      return;
-    }
-    root.classList.add("theme-transition");
-    clearTimeout(window.themeTransitionTimer);
-    window.themeTransitionTimer = setTimeout(() => root.classList.remove("theme-transition"), 1100);
-    applyTheme();
-  });
-</script>
 </html>

@@ -64,16 +64,6 @@
 	{% endfor %}
 </section>
 {% if auto_shutdown %}
-<script nonce="{{ csp_nonce }}">
-	let navigating = false;
-	document.addEventListener("click", function (event) {
-		if (event.target.closest("a[href]")) { navigating = true; }
-	});
-	document.addEventListener("submit", function () { navigating = true; });
-	window.addEventListener("pagehide", function (event) {
-		if (!event.persisted && !navigating) { navigator.sendBeacon("{{ url_for('shutdown') }}"); }
-	});
-	window.addEventListener("pageshow", function () { navigating = false; });
-</script>
+<script src="{{ url_for('static', filename='js/localshutdown.js') }}" data-shutdown-url="{{ url_for('shutdown') }}" data-navigation="any" defer></script>
 {% endif %}
 {% endblock %}

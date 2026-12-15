@@ -1,0 +1,197 @@
+<!--
+Holds the section for the watchlist
+
+Last Update: 12/14/2026
+Written on: 7/29/2026
+Written by: AJ Utz
+-->
+<section>
+    <!--Starting section of your watchlist-->
+    <h2>Your watchlist <span class="muted">({{ products|length }})</span></h2>
+    {% if my_lists %}
+    <form id="list-filter" class="list-filter" method="get" action="{{ url_for('index') }}">
+        <label for="list-filter-select">Filter watchlist by list</label>
+        <select id="list-filter-select" name="list">
+            <option value="">All lists</option>
+            {% for item in my_lists %}<option value="{{ item.id }}" {{ 'selected' if item.id == selected_list }}>{{ item.name }}</option>{% endfor %}
+        </select>
+    </form>
+    {% endif %}
+    {% if products %}
+    <form id="recheck-selected-form" method="post" action="{{ url_for('recheck_selected') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button id="recheck-selected-button" type="submit" disabled>Re-check selected</button>
+        <span id="selected-count" class="muted">No items selected</span>
+    </form>
+    <table>
+        <thead>
+            <tr>
+                <th><input type="checkbox" id="select-all-products" aria-label="Select all items"></th>
+                <th>Product</th>
+                <th>Retailer</th>
+                <th>Price</th>
+                <th>Last checked</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            <!--As long as there is a product in the table show it on the watchlist.-->
+            {% for product in products %}
+            {% set list_stores = stores_by_list.get(product.list_id, {}) %}
+            <tr>
+                <td><input type="checkbox" class="select-product" name="product_ids" value="{{ product.id }}" form="recheck-selected-form" aria-label="Select {{ product.title or product.url }}"></td>
+                <td>
+                    <a class="product-link" href="{{ product.url }}" rel="noreferrer">{{ product.title or 'Product waiting for first check' }}</a>
+                    <span class="product-url muted">{{ product.url }}</span>
+                    {% if show_lists %}<span class="store-number">List: {{ product.list_name }}</span>{% endif %}
+                    {% if product.error %}
+                    <div class="error">
+                        <strong>Could not get price:</strong> 
+                        {{ product.error }}
+                    </div>{% endif %}
+                </td>
+                <td>
+                    <button class="retailer-button" type="button" data-open-dialog="store-{{ product.id }}">{{ product.source }}</button>
+                    {% set selected_store = (list_stores.get(product.source, []) | selectattr('store_id', 'equalto', product.store_id) | list | first) %}
+                    {% if selected_store %}<span class="store-number">Store {{ selected_store.store_id }} · {{ selected_store.name }}</span>{% elif product.store_id %}<span class="store-number">Store {{ product.store_id }}</span>{% else %}<span class="store-number muted">All stores</span>{% endif %}
+                    {% if product.api_provider %}<span class="store-number">API: {{ product.api_provider }}</span>{% endif %}
+                    <dialog class="history-modal store-modal" id="store-{{ product.id }}">
+                        <div class="modal-header">
+                            <div>
+                                <p class="eyebrow">Store and API selection</p>
+                                <h3>{{ product.source }}</h3>
+                            </div>
+                            <form method="dialog"><button class="modal-close" aria-label="Close store selection">Close</button></form>
+                        </div>
+                        <div class="modal-content">
+                            <form method="post" action="{{ url_for('set_item_provider', product_id=product.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <label for="item-provider-{{ product.id }}">API for this item</label>
+                                <select id="item-provider-{{ product.id }}" name="provider">
+                                    <option value="">Use global provider ({{ api_provider }})</option>
+                                    {% for option in providers_for_retailer(product.source) %}
+                                    <option value="{{ option }}" {% if product.api_provider == option %}selected{% endif %}>Always use {{ option }}</option>
+                                    {% endfor %}
+                                </select>
+                                <div class="modal-actions"><button type="submit">Save API</button></div>
+                            </form>
+                            <hr>
+                            <form method="post" action="{{ url_for('set_store', product_id=product.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <label for="store-id-{{ product.id }}">Saved store</label>
+                                <select id="store-id-{{ product.id }}" name="store_id">
+                                    <option value="">All stores</option>
+                                    {% for store in list_stores.get(product.source, []) %}
+                                    <option value="{{ store.store_id }}" {% if product.store_id == store.store_id %}selected{% endif %}>{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}</option>
+                                    {% endfor %}
+                                </select>
+                                <div class="modal-actions"><button type="submit">Save store</button></div>
+                            </form>
+                            <hr>
+                            {% set saved_stores = list_stores.get(product.source, []) %}
+                            {% if saved_stores %}
+                            <div class="saved-stores">
+                                <p class="eyebrow">Manage saved stores</p>
+                                {% for store in saved_stores %}
+                                <div class="saved-store-row">
+                                    <span>{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}</span>
+                                    <form method="post" action="{{ url_for('remove_store', store_record_id=store.id) }}" data-confirm="Remove this saved store? Products assigned to it will switch to All stores.">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <button class="remove" type="submit" aria-label="Remove saved store {{ store.store_id }}">Remove</button>
+                                    </form>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            <hr>
+                            {% endif %}
+                            <form method="post" action="{{ url_for('add_store') }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <input type="hidden" name="retailer" value="{{ product.source }}">
+                                <input type="hidden" name="list_id" value="{{ product.list_id }}">
+                                <p class="eyebrow">Add saved store</p>
+                                <label for="store-number-{{ product.id }}">Store number</label>
+                                <input id="store-number-{{ product.id }}" name="store_id" inputmode="numeric" pattern="[0-9]*" placeholder="4638" required>
+                                {% if product.source == 'Lowes' %}
+                                <label for="store-zipcode-{{ product.id }}">ZIP code</label>
+                                <input id="store-zipcode-{{ product.id }}" name="zipcode" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="90210" required>
+                                <label for="store-zip-state-{{ product.id }}">State</label>
+                                <input id="store-zip-state-{{ product.id }}" name="zip_state" pattern="[A-Za-z]{2}" maxlength="2" placeholder="CA" required>
+                                <p class="help">Lowes requires the store number, ZIP code, and state together. To update an existing store, enter its store number with the new ZIP code and state.</p>
+                                {% endif %}
+                                <p class="help">The store name and location will be filled in from the retailer response after the next successful check.</p>
+                                <div class="modal-actions"><button type="submit">Add store</button></div>
+                            </form>
+                        </div>
+                    </dialog>
+                </td>
+                <td class="{{ 'price' if product.price is not none else 'muted' }}">
+                    {% if product.price is not none %}
+                    <div>${{ '%.2f'|format(product.price) }}</div>
+                    {% if product.bulk_price is not none and product.bulk_quantity is not none %}<div class="bulk-price">${{ '%.2f'|format(product.bulk_price) }} when you buy {{ product.bulk_quantity }}+</div>{% endif %}
+                    {% elif product.bulk_price is not none %}
+                    <div>Single-unit price hidden</div>
+                    <div class="bulk-price">${{ '%.2f'|format(product.bulk_price) }}{% if product.bulk_quantity is not none %} when you buy {{ product.bulk_quantity }}+{% else %} bulk price{% endif %}</div>
+                    {% else %}Waiting for check{% endif %}
+                </td>
+                <td class="muted">{{ product.checked_at or 'Not checked yet' }}</td>
+                <td>
+                    <!--Buttons in the table. History graph and Re-check-->
+                    <div class="row-actions">
+                        <button class="history-button" type="button" {% if not product.chart %}disabled{% else %}data-open-dialog="history-{{ product.id }}"{% endif %}>{{ 'View history graph' if product.chart else 'No history yet' }}</button>
+                        {% if developer_mode or product.error %}<form method="post" action="{{ url_for('recheck_url', product_id=product.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <button class="recheck-button" title="Re-check this item">Re-check</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                    <dialog class="history-modal" id="history-{{ product.id }}">
+                        <div class="modal-header">
+                            <div>
+                                <p class="eyebrow">Price history</p>
+                                <h3>{{ product.title or product.url }}</h3>
+                            </div>
+                            <div class="modal-header-actions">
+                                <form method="dialog">
+                                <button class="modal-close" aria-label="Close price history">Close</button>
+                                </form>
+                            </div>
+                        </div>
+                        <!--Chart details, this includes the date choice, export actions, and history of past prices-->
+                        <div class="modal-content">{% if product.chart %}
+                            <div class="chart-panel" data-product-id="{{ product.id }}">
+                                <div class="chart-range-control">
+                                    <label for="chart-start-{{ product.id }}">From</label>
+                                    <input id="chart-start-{{ product.id }}" type="date" data-chart-start min="{{ product.chart_min_date }}" max="{{ product.chart_end_date }}" value="{{ product.chart_start_date }}">
+                                    <label for="chart-end-{{ product.id }}">To</label>
+                                    <input id="chart-end-{{ product.id }}" type="date" data-chart-end min="{{ product.chart_min_date }}" max="{{ product.chart_end_date }}" value="{{ product.chart_end_date }}">
+                                    <button type="button" data-chart-range>Apply</button>
+                                </div>
+                                <div class="chart-container">{{ product.chart }}</div>
+                                <div class="chart-export-actions">
+                                    <label class="chart-export-option"><input type="checkbox" data-export-entire-history> Entire history</label>
+                                    <button class="chart-export-button" type="button" data-chart-dialog="history-{{ product.id }}" data-product-id="{{ product.id }}" data-filename="{{ product.title or 'price-history' }}" data-chart-export>Download PNG</button>
+                                </div>
+                            </div>
+                            {% else %}<p class="chart-empty">Price history appears after a successful check.</p>{% endif %}{% if product.history_rows %}
+                            <details class="history-details">
+                                <summary class="summary-dropdown">Price Checks({{ product.history_rows|length }})</summary>
+                                <ol class="history-list">
+                                    {% for item in product.history_rows %}
+                                    <li>${{ '%.2f'|format(item.price) }} on {{ item.observed_at_utc }}</li>
+                                    {% endfor %}
+                                </ol>
+                            </details>
+                            {% else %}
+                            <p class="history-empty">No past prices yet.</p>
+                            {% endif %}
+                        </div>
+                    </dialog>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="muted">{% if selected_list %}This list has no items yet.{% elif can_edit_watchlist %}Your watchlist is empty. Paste a product URL above to get started.{% else %}Your watchlist is empty.{% endif %}</p>
+    {% endif %}
+</section>

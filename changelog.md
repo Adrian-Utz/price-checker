@@ -239,3 +239,6 @@ Things to know
 | Server alerts from the command line | Can't be dismissed. |
 
 - Confirmation for deletion of lists and items is now handled in a in-page dialog the browser can't suppress.[confirm.js](static\confirm.js) now handles confirmation dialog, item and saved-store deletion, move and copy confirmations, and the "select at least one item" notice. User deletion now shows dialog too. 
+
+# [v0.1.7](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.7)
+- Revamped the file structure. Moved scripts into its own file and location. Split the main.py into route, security, scheduler, and CLI modules. (Shared state in runtime.py) Admins can now change the amount of items allowed in a list. List amounts default to whatever `PRICE_CHECKER_MAX_URLS` is set to. Check the `start-price-checker.bat` file for your desired quick start mode.

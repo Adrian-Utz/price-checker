@@ -3,7 +3,7 @@ import sqlite3
 import time
 import pytest
 
-import main
+from app import runtime as main
 from utils.database import admin_exists, connect
 from utils.lists import ensure_personal_list
 from utils.migrations import LATEST_VERSION, MIGRATIONS, migrate
@@ -99,6 +99,19 @@ def test_override_migration_defaults_existing_accounts_to_enabled(tmp_path):
 	connection.commit()
 	assert migrate(connection) == LATEST_VERSION
 	assert connection.execute("SELECT override_limits FROM users WHERE id = ?", (user_id,)).fetchone()[0] == 1
+	assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_list_limit_migration_preserves_existing_lists(tmp_path):
+	connection = sqlite3.connect(tmp_path / "v10.sqlite3")
+	connection.row_factory = sqlite3.Row
+	for _, step in MIGRATIONS[:10]:
+		step(connection)
+	connection.execute("PRAGMA user_version = 10")
+	list_id = connection.execute("INSERT INTO lists (name) VALUES ('Existing')").lastrowid
+	connection.commit()
+	assert migrate(connection) == LATEST_VERSION
+	assert connection.execute("SELECT name, max_products FROM lists WHERE id = ?", (list_id,)).fetchone()[:] == ("Existing", None)
 	assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

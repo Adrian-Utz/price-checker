@@ -1,7 +1,7 @@
 <!--
 Admin page for creating shared lists and choosing which users see each one
 
-Last Update: 12/4/2026
+Last Update: 12/10/2026
 Written on: 11/2/2026
 Written by: AJ Utz
 -->
@@ -21,7 +21,7 @@ Written by: AJ Utz
 {% block content %}
 <section>
 	<h2>Lists</h2>
-	{% if accounts_enabled %}<p class="help">A list is a shared set of items. Every user on a list sees the same items, and a store or API change one of them makes shows for all of them. A user sees only the lists they are on. Only administrators add or remove items (up to {{ max_urls }} per list).</p>{% endif %}
+	{% if accounts_enabled %}<p class="help">A list is a shared set of items. Every user on a list sees the same items, and a store or API change one of them makes shows for all of them. A user sees only the lists they are on. Only administrators add or remove items.</p>{% endif %}
 	{% if accounts_enabled and unassigned %}
 	<p class="notice">Not on any list, so they see nothing yet: <strong>{{ unassigned | map(attribute='username') | join(', ') }}</strong></p>
 	{% endif %}
@@ -29,8 +29,16 @@ Written by: AJ Utz
 {% for list in lists %}
 <section class="list-card">
 	<div class="list-head">
-		<h3>{{ list.name }}</h3>
-		<span class="muted">{{ list.product_count }} item{{ '' if list.product_count == 1 else 's' }}</span>
+		<div class="list-heading">
+			<h3>{{ list.name }}</h3>
+			<span class="muted">{{ list.product_count }} of {{ list.max_products if list.max_products is not none else max_urls }} items</span>
+		</div>
+		<form class="list-limit" method="post" action="{{ url_for('admin_set_list_limit', list_id=list.id) }}">
+			<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+			<label for="limit-{{ list.id }}">Item limit</label>
+			<input id="limit-{{ list.id }}" name="max_products" type="number" min="1" max="9223372036854775807" value="{{ list.max_products if list.max_products is not none else '' }}" placeholder="{{ max_urls }}" aria-describedby="limit-help-{{ list.id }}">
+			<button type="submit">Save limit</button>
+			</form>
 	</div>
 	{% if accounts_enabled %}<div class="list-members">
 		<span class="muted">Users on this list:</span>
@@ -113,20 +121,5 @@ Written by: AJ Utz
 	</form>
 </section>
 {% endif %}
-<script nonce="{{ csp_nonce }}">
-	window.confirmationFor = function (form, submitter) {
-		if (!form.matches(".move-items-form")) { return null; }
-		const deleting = submitter && submitter.value === "delete";
-		const copying = submitter && submitter.value === "copy";
-		const count = form.querySelectorAll('input[name="product_ids"]:checked').length;
-		if (!count) {
-			return { message: `Select at least one item to ${deleting ? "delete" : copying ? "copy" : "move"}.`, notice: true };
-		}
-		if (deleting) {
-			return { message: `Delete ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source}? Their entire price history will be permanently deleted.` };
-		}
-		const destination = form.querySelector('select[name="destination_id"]').selectedOptions[0];
-		return { message: `${copying ? "Copy" : "Move"} ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source} to ${destination.textContent}? Their price history ${copying ? "is copied too, and the originals remain" : "moves with them"}. Destination members: ${destination.dataset.members}.` };
-	};
-</script>
+<script src="{{ url_for('static', filename='js/movelistitems.js') }}"></script>
 {% endblock %}

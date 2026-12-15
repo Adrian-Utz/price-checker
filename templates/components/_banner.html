@@ -2,7 +2,7 @@
 The one place every alert on a page is shown: server-wide alerts, connection warnings, messages and setup steps.
 Each alert can be dismissed except server-wide alerts, which stay until removed from the command line. Alerts marked data-persist stay dismissed in this browser.
 
-Last Update: 12/4/2026
+Last Update: 12/10/2026
 Written on: 11/1/2026
 Written by: AJ Utz
 -->
@@ -20,26 +20,3 @@ Written by: AJ Utz
 <div class="notice" data-alert-key="usage-notice" data-persist="local"><span>Use responsibly. Notice! Your search may not always succeed! Retailer pages can change, impose rate limits, or prohibit access to their webpages that can disrupt the API's workflow. This tool spaces requests, and uses a daily scan limit. Check your current plan limits for SerpApi, Apify, and Unwrangle.</span><button type="button" class="alert-dismiss" aria-label="Dismiss alert">&times;</button></div>
 {% endif %}
 </div>
-<script nonce="{{ csp_nonce }}">
-	(function () {
-		var region = document.getElementById("alerts");
-		function store(alert) { return alert.dataset.persist === "session" ? sessionStorage : localStorage; }
-		function refresh() { region.hidden = !region.querySelector(".notice"); }
-		region.querySelectorAll("[data-alert-key]").forEach(function (alert) {
-			try {
-				if (store(alert).getItem("dismissed-" + alert.dataset.alertKey)) { alert.remove(); }
-			} catch (error) {}
-		});
-		refresh();
-		region.addEventListener("click", function (event) {
-			var button = event.target.closest(".alert-dismiss");
-			if (!button) { return; }
-			var alert = button.closest(".notice");
-			if (alert.dataset.alertKey) {
-				try { store(alert).setItem("dismissed-" + alert.dataset.alertKey, "1"); } catch (error) {}
-			}
-			alert.remove();
-			refresh();
-		});
-	})();
-</script>

@@ -1,6 +1,6 @@
 import dataclasses
 
-import main
+from app import runtime as main
 from test_hardening import PASSWORD, add_product, lan, sign_in  # noqa: F401
 from utils.database import connect
 

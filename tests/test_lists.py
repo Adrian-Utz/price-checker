@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-import main
+from app import runtime as main
 from utils import lists
 from utils.database import connect
 from utils.users import create_user, local_user_id
@@ -88,6 +88,73 @@ def test_only_admins_manage_lists(team):
 	assert "shared-widget" not in team("carol").get("/").get_data(as_text=True)
 
 
+def test_admin_sets_per_list_limits_and_can_restore_default(team, monkeypatch):
+	monkeypatch.setattr(main, "MAX_URLS", 2)
+	root = team("root")
+	path = f"/admin/lists/{team.list_id}/limit"
+	assert team("alice").post(path, data={"max_products": "3"}).status_code == 403
+	for value in ("0", "-1", "1.5", "9223372036854775808", "１２"):
+		assert root.post(path, data={"max_products": value}).status_code == 400
+	assert root.post(path, data={"max_products": "150"}).status_code == 302
+	page = team("alice").get("/").get_data(as_text=True)
+	assert 'aria-valuetext="1 of 150"' in page
+	assert 'name="max_products" type="number"' in root.get("/admin/lists").get_data(as_text=True)
+	for number in (2, 3):
+		response = root.post("/add", data={"list_id": str(team.list_id), "url": f"https://www.walmart.com/ip/new/{number}"}, follow_redirects=True)
+		assert "URL added" in response.get_data(as_text=True)
+	assert root.post(path, data={"max_products": "1"}).status_code == 302
+	response = root.post("/add", data={"list_id": str(team.list_id), "url": "https://www.walmart.com/ip/new/4"}, follow_redirects=True)
+	assert "watchlist limit is 1" in response.get_data(as_text=True)
+	assert root.post(path, data={"max_products": ""}).status_code == 302
+	response = root.post("/add", data={"list_id": str(team.list_id), "url": "https://www.walmart.com/ip/new/4"}, follow_redirects=True)
+	assert "watchlist limit is 2" in response.get_data(as_text=True)
+	assert 'aria-valuetext="3 of 2"' in team("alice").get("/").get_data(as_text=True)
+	with connect() as connection:
+		assert connection.execute("SELECT max_products FROM lists WHERE id = ?", (team.list_id,)).fetchone()[0] is None
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (team.list_id,)).fetchone()[0] == 3
+
+
+def test_list_limit_requires_csrf(team, monkeypatch):
+	client = team("root")
+	monkeypatch.setitem(main.app.config, "CSRF_ENABLED", True)
+	path = f"/admin/lists/{team.list_id}/limit"
+	assert client.post(path, data={"max_products": "3"}).status_code == 400
+	client.get("/admin/lists")
+	with client.session_transaction() as session:
+		token = session["csrf_token"]
+	assert client.post(path, data={"max_products": "3", "csrf_token": token}).status_code == 302
+
+
+@pytest.mark.parametrize("operation", ["move", "copy"])
+def test_transfer_uses_destination_limit(team, operation):
+	with connect() as connection:
+		destination = lists.create_list(connection, "Garage")
+		lists.set_product_limit(connection, team.list_id, "5")
+		lists.set_product_limit(connection, destination, "1")
+		connection.execute("INSERT INTO products (list_id, url, source) VALUES (?, 'https://example.com/other', 'Walmart')", (destination,))
+	root = team("root")
+	path = f"/admin/lists/{team.list_id}/{operation}"
+	data = {"destination_id": str(destination), "product_ids": str(team.product)}
+	assert root.post(path, data=data).status_code == 400
+	assert root.post(f"/admin/lists/{destination}/limit", data={"max_products": "2"}).status_code == 302
+	assert root.post(path, data=data).status_code == 302
+	with connect() as connection:
+		assert connection.execute("SELECT COUNT(*) FROM products WHERE list_id = ?", (destination,)).fetchone()[0] == 2
+
+
+def test_local_limit_editor_only_changes_visible_lists(monkeypatch):
+	monkeypatch.setattr(main, "SETTINGS", dataclasses.replace(main.SETTINGS, mode="local", auto_shutdown=False))
+	with connect() as connection:
+		personal = lists.ensure_personal_list(connection, local_user_id(connection))
+		other = lists.create_list(connection, "Other")
+	client = main.app.test_client()
+	assert client.post(f"/admin/lists/{other}/limit", data={"max_products": "3"}).status_code == 404
+	assert client.post(f"/admin/lists/{personal}/limit", data={"max_products": "3"}).status_code == 302
+	with connect() as connection:
+		assert lists.product_limit(connection, personal, 100) == 3
+		assert lists.product_limit(connection, other, 100) == 100
+
+
 def test_pages_use_the_in_page_confirmation_not_browser_dialogs(team):
 	"""A browser's "don't show more dialogs" option makes confirm() answer cancel, which blocked every delete."""
 	script = main.app.test_client().get("/static/confirm.js")
@@ -131,7 +198,11 @@ def test_list_editor_deletes_selected_items_and_history_for_admins(team, role, m
 	assert "Edit items" in page
 	assert "Delete selected items" in page
 	assert f'name="product_ids" value="{team.product}"' in page
-	assert "entire price history will be permanently deleted" in page
+	assert "js/movelistitems.js" in page
+	script = main.app.test_client().get("/static/js/movelistitems.js")
+	script_text = script.get_data(as_text=True)
+	script.close()
+	assert "entire price history will be permanently deleted" in script_text
 	assert f'formaction="/admin/lists/{team.list_id}/items/delete" formnovalidate' in page
 	assert f"/remove/{team.product}" not in team("root").get("/").get_data(as_text=True)
 	path = f"/admin/lists/{team.list_id}/items/delete"
@@ -507,7 +578,7 @@ def test_watchlist_filter_is_visible_and_shows_only_assigned_lists(team):
 	assert f'<option value="{team.list_id}" >Kitchen</option>' in page
 	assert f'<option value="{other}" selected>Garage</option>' in page
 	assert f'<option value="{secret}"' not in page
-	assert 'Apply filter</button>' in page
+	assert 'id="list-filter"' in page
 	assert "This list has no items yet." in page
 	assert "Your watchlist is empty." not in page
 	assert 'Filter watchlist by list</label>' in team("bob").get("/").get_data(as_text=True)
@@ -541,6 +612,7 @@ def test_admin_selects_destination_without_gaining_watchlist_access(team):
 
 
 def test_filter_does_not_change_scan_availability_or_product_quota(team, monkeypatch):
+	import re
 	with connect() as connection:
 		empty = lists.create_list(connection, "Empty")
 		lists.add_member(connection, empty, team.ids["alice"])
@@ -553,7 +625,7 @@ def test_filter_does_not_change_scan_availability_or_product_quota(team, monkeyp
 	page = team("alice").get(f"/?list={empty}").get_data(as_text=True)
 	assert f'aria-label="Products tracked: Kitchen" aria-valuetext="2 of {main.MAX_URLS}"' in page
 	assert f'aria-label="Products tracked: Empty" aria-valuetext="0 of {main.MAX_URLS}"' in page
-	assert "<button >\n\t\t\t\tCheck prices" in page
+	assert re.search(r"<button\s*>\s*Check prices\s*</button>", page)
 
 
 def test_product_quota_shows_fullest_lists_as_meters_and_the_rest_in_a_table(team, monkeypatch):

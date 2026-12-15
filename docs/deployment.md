@@ -11,6 +11,10 @@ Price Checker has three modes (`PRICE_CHECKER_MODE`):
 `lan` and `public` refuse to start until a secret exists and an admin account has been created.
 
 ## Command-line reference
+There are a few ways to reach the admin console. 
+1. When starting up the program use `python main.py cli` to start both the program and admin console simutaniously
+2. Use `python main.py --admin-console` to access the console independantly
+3. Use the whole commands listed below.
 
 Run these commands from the project directory using the Python environment installed for Price Checker. Set `PRICE_CHECKER_MODE` and `PRICE_CHECKER_DATA_DIR` to match the server so commands operate on the correct data. Brackets indicate an optional argument.
 
@@ -25,7 +29,7 @@ Run these commands from the project directory using the Python environment insta
 | `python main.py alert add "message"` | Yes | Yes | Yes | Post a server-wide alert shown on every page; messages are limited to 500 characters. |
 | `python main.py alert list` | Yes | Yes | Yes | List server-wide alerts and their IDs. |
 | `python main.py alert remove <id>` | Yes | Yes | Yes | Remove the alert with the given ID. |
-| `python main.py alert clear` | Yes | Yes | Yes | Remove all server-wide alerts. |
+| `python main.py alert clear` | Yes | Yes | Yes | Remove all server-wide alerts and reset IDs so the next alert starts at 1. Old IDs may then refer to new alerts. |
 
 Local mode does not use accounts, although account commands can prepare data for LAN or public mode. If `name` is omitted, the account commands prompt for it; `create-admin` also accepts `PRICE_CHECKER_ADMIN_USERNAME`. Passwords are prompted without echo or supplied through `PRICE_CHECKER_ADMIN_PASSWORD`, never as command arguments.
 

@@ -12,8 +12,8 @@ It runs three ways:
 
 **Written by:** AJ Utz  
 **Written on:** 7/27/2026  
-**Last Update on:** 12/4/2026  
-**Latest Version:** 0.1.6
+**Last Update on:** 12/15/2026  
+**Latest Version:** 0.1.7
 
 ## Main Capabilities
 
@@ -44,7 +44,7 @@ The app opens `http://127.0.0.1:5000` in your browser. In local mode there are n
 
 Your data lives in `price_checker.sqlite3` in the `utils` folder. Set `PRICE_CHECKER_DB` or `PRICE_CHECKER_DATA_DIR` to put it elsewhere. The daily scan limit resets at midnight on the computer's clock, while observation timestamps are stored in UTC.
 
-Optional settings: `PRICE_CHECKER_MAX_URLS` (20-100), `PRICE_CHECKER_CACHE_HOURS`, `PRICE_CHECKER_MIN_DELAY`, `PRICE_CHECKER_LOCATION` (a ZIP or city/state for regional results) and `PRICE_CHECKER_PORT` (or `PORT`).
+Optional settings: `PRICE_CHECKER_MAX_URLS` (20-100, the recommended default item limit for lists), `PRICE_CHECKER_CACHE_HOURS`, `PRICE_CHECKER_MIN_DELAY`, `PRICE_CHECKER_LOCATION` (a ZIP or city/state for regional results) and `PRICE_CHECKER_PORT` (or `PORT`). Administrators can set individual list limits on the Lists page; leave a limit blank to use the default. Lowering a limit does not remove existing items.
 
 ## LAN mode
 
@@ -94,7 +94,8 @@ There is also a systemd unit for running without Docker. See [docs/deployment.md
 - `PRICE_CHECKER_REGISTRATION` is `admin` (default, no sign-up page), `invite` (single-use links) or `open`.
 - Passwords are 10 to 256 characters with no complexity rules. Five failed logins lock an account for 15 minutes, and each address is rate limited.
 - Command line: `python main.py create-admin [name]`, `python main.py reset-password [name]`, `python main.py backup [keep]`. In Docker, use `docker compose exec app python main.py ...`. For scripts, set `PRICE_CHECKER_ADMIN_PASSWORD` instead of typing the password.
-- Server-wide alerts: `python main.py alert add "message"`, `alert list`, `alert remove <id>` and `alert clear`. Every page shows them in the alert area at the top until they are removed; users cannot dismiss them.
+- To start the server and open a separate admin terminal, run `python main.py cli`. Enter commands without `python main.py` (for example, `alert list` or `alert add "Maintenance tonight"`); type `help` to see commands and `exit` to close the terminal. Closing it does not stop the server. Local-mode tab-close shutdown still applies. This needs a graphical desktop: Windows opens a new console, macOS uses Terminal.app, and Linux needs gnome-terminal, konsole, xfce4-terminal, or xterm. If the terminal cannot be opened, the server continues and reports the error in the original terminal. Headless and Docker deployments can use the regular one-off commands instead.
+- Server-wide alerts: `python main.py alert add "message"`, `alert list`, `alert remove <id>` and `alert clear`. Clearing all alerts resets IDs, so the next alert starts at 1; old IDs can refer to new alerts afterward. Every page shows them in the alert area at the top until they are removed; users cannot dismiss them.
 - API keys and the provider are server-wide and admin-managed. Regular users see only their own limits.
 
 Other hosted-mode settings: `PRICE_CHECKER_ALLOWED_HOSTS` (required in public mode), `PRICE_CHECKER_TRUSTED_PROXIES`, `PRICE_CHECKER_USER_DAILY_API_CALLS` (default 150), `PRICE_CHECKER_GLOBAL_DAILY_API_CALLS`, `PRICE_CHECKER_RECHECKS_PER_HOUR` (default 20), `PRICE_CHECKER_THREADS`, and `PRICE_CHECKER_SCHEDULED_SCAN_HOUR`. See [.env.example](.env.example) and [docs/deployment.md](docs/deployment.md). Shutdown-on-tab-close, browser auto-open, `/shutdown` and the `.env` editor exist only in local mode. Administrators get the developer tools in every mode (see below).
@@ -135,7 +136,7 @@ In local mode, set `PRICE_CHECKER_DEVELOPER_MODE=1` to bypass the daily scan lim
 
 ## Importing and exporting
 
-Export from the page as JSON or CSV. Import accepts `.json`, `.csv` and `.sqlite3`, and merges into **your** watchlist: products you already track only gain missing price history, new products are added, and the per-user limit still applies.
+Export from the page as JSON or CSV. Import accepts `.json`, `.csv` and `.sqlite3`, and merges into the selected list: products already tracked only gain missing price history, new products are added, and that list's item limit still applies.
 
 - **CSV** needs at least a `url` column.
 - **JSON** must be an object with a top-level `"products"` list; each product needs a `url`.
@@ -157,13 +158,23 @@ See [tests/README.md](tests/README.md) for running single files or tests. CI (`.
 ```
 price checker
 ├── .github/workflows/ci.yml   - Tests and Docker smoke test.
+├── app/
+│   ├── routes/                - Authentication, administration, watchlist, transfer and settings routes.
+│   ├── cli.py                 - Administrative command-line commands.
+│   ├── runtime.py             - Flask setup and shared application state.
+│   ├── scheduler.py           - Background scanning and schedules.
+│   └── security.py            - Request security, sessions and access checks.
 ├── api_clients/               - SerpApi, Unwrangle and Apify clients.
 ├── deploy/                    - systemd service and backup timer.
 ├── docker/entrypoint.sh       - Creates a secret on first start in Docker.
 ├── docs/deployment.md         - Docker, systemd, firewall, tunnels, backups.
 ├── resources/                 - Images for this readme.
-├── static/stylesheet.css      - Style for the HTML.
-├── templates/                 - Pages: watchlist, login, account, admin, dev lab, shared banner and quota panel.
+├── static/
+│   ├── css/                   - Stylesheets.
+│   └── js/                    - Shared browser scripts.
+├── templates/
+│   ├── components/            - Shared banner and quota panel.
+│   └── ...                    - Watchlist, login, account, admin and dev lab pages.
 ├── tests/                     - Test suite (see tests/README.md).
 ├── utils/
 │	├── auth.py                - Sessions, lockout, rate limits, invites.
@@ -184,12 +195,12 @@ price checker
 ├── docker-compose.yml         - App plus Caddy.
 ├── Dockerfile                 - Non-root image with a healthcheck.
 ├── gunicorn.conf.py           - Production server settings (one worker, threads).
-├── main.py                    - Entrance file, routes and CLI commands.
+├── main.py                    - Command-line and compatibility entry point.
 ├── requirements.txt           - Requirements to run the price checker.
 ├── version.py                 - The version number.
 ├── start-price-checker.bat    - Quick start file on windows machines.
 ├── wsgi.py                    - Production entrypoint.
-├── CODE_OF_CONDUCT.md, CONTRIBUTING.md, LICENSE, SECURITY.md
+└── CODE_OF_CONDUCT.md, CONTRIBUTING.md, LICENSE, SECURITY.md
 ```
 
 ## GitDiagram

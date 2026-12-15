@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-import main
+from app import runtime as main
 from utils.database import connect
 from utils.limits import BudgetExceeded, calls_today, reserve_api_call
 from utils.lists import ensure_personal_list
@@ -65,7 +65,7 @@ def test_lifecycle_features_are_off_outside_local_mode(lan, monkeypatch):
 	assert client.post("/shutdown").status_code == 404
 	#Retrieve the main page content and check if the 'sendBeacon' script is not present
 	page = client.get("/").get_data(as_text=True)
-	assert "sendBeacon" not in page
+	assert "js/localshutdown.js" not in page
 	#Use monkeypatch to capture the 'open' function calls
 	opened = []
 	monkeypatch.setattr(main.webbrowser, "open", lambda *args, **kwargs: opened.append(args))
@@ -231,7 +231,7 @@ def test_local_mode_keeps_the_beacon(monkeypatch):
 	#Set the auro_server_shutdown flag to True
 	monkeypatch.setattr(main, "auto_server_shutdown", True)
 	#Check that the 'sencBeacon' script is in the main page responce
-	assert b"sendBeacon" in main.app.test_client().get("/").data
+	assert b"js/localshutdown.js" in main.app.test_client().get("/").data
 
 
 # Headers, host allowlist, cookies

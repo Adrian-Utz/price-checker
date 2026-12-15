@@ -14,7 +14,7 @@ Apify API Currently Implemented:
 Planned:
 
 
-Last Update: 10/26/2026
+Last Update: 12/11/2026
 Written on: 10/9/2026
 Written by: AJ Utz
 """
@@ -91,21 +91,21 @@ class ApifyClient:
 
         if not ZIP_PATTERN.fullmatch(zip_code):
             raise ApifyError("Apify's Lowes lookup needs a 5-digit ZIP code. Set APIFY_LOWES_ZIP or save the store with a ZIP.")
-        
+
         payload = self.run_actor(LOWES_ACTOR, {"zip": zip_code, "productId": product_id})
         status = payload.get("status")
 
         if status in (202, 206):
             raise ApifyError("Apify's lookup is still processing; try again shortly.")
-        
+
         if isinstance(status, int) and status >= 400:
             raise ApifyError(f"Apify's Lowes lookup returned status {status}.")
-        
+
         stores = payload.get("stores")
 
         if not isinstance(stores, dict) or not stores:
             raise ApifyError("Apify returned no stores for this product.")
-        
+
         if store_id:
             store = stores.get(str(store_id))
             if not isinstance(store, dict):
@@ -124,7 +124,7 @@ class ApifyClient:
             response_product_id = str(response_product_id)
         if not isinstance(item, dict):
             raise ApifyError("Apify returned the store but no product data.")
-        
+
         regular = cents_to_dollars(item.get("priceCentsPerUnit"))
         sale = cents_to_dollars(item.get("salePriceCentsPerUnit"))
         price = min(value for value in (regular, sale) if value is not None) if (regular or sale) else None

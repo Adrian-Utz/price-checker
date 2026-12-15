@@ -329,6 +329,10 @@ def _server_alerts(connection: sqlite3.Connection) -> None:
 	""")
 
 
+def _list_product_limits(connection: sqlite3.Connection) -> None:
+	connection.execute("ALTER TABLE lists ADD COLUMN max_products INTEGER CHECK (max_products IS NULL OR max_products > 0)")
+
+
 MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
 	("baseline schema", _baseline),
 	("users table", _users),
@@ -340,6 +344,7 @@ MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
 	("sub-admin role", _sub_admin_role),
 	("administrator overrides", _admin_overrides),
 	("server alerts", _server_alerts),
+	("per-list product limits", _list_product_limits),
 ]
 LATEST_VERSION = len(MIGRATIONS)
 

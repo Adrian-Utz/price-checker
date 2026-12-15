@@ -14,7 +14,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 """
 Authentication helpers: password checks with account lockout, per-IP rate limiting,
 password changes, role/disable management, and invite links.
-Login, logout and session handling live in main.py.
+Login and logout routes live in app/routes/auth.py; session handling lives in app/security.py.
 
 Last Update: 11/2/2026
 Written on: 10/20/2026

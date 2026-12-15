@@ -1,6 +1,6 @@
 import pytest
 
-import main
+from app import runtime as main
 from test_hardening import lan  # noqa: F401
 from utils import alerts
 from utils.database import connect
@@ -11,7 +11,7 @@ def test_alerts_share_one_region_and_server_alerts_cannot_be_dismissed():
 	with connect() as connection:
 		alerts.add_alert(connection, "Maintenance at <b>9pm</b>")
 	body = main.app.test_client().get("/?message=Saved").get_data(as_text=True)
-	region = body[body.index('id="alerts"'):body.index("</script>", body.index('id="alerts"'))]
+	region = body[body.index('id="alerts"'):body.index("\n</div>", body.index('id="alerts"'))]
 	assert "Maintenance at &lt;b&gt;9pm&lt;/b&gt;" in region
 	assert "<span>Saved</span>" in region
 	assert "Use responsibly" in region
@@ -43,3 +43,35 @@ def test_alert_commands(capsys):
 	main.run_cli_command("alert", ["clear"])
 	with connect() as connection:
 		assert alerts.list_alerts(connection) == []
+
+
+@pytest.mark.parametrize("remove_first", [False, True])
+def test_clear_alerts_resets_ids_even_when_empty(remove_first, capsys):
+	main.run_cli_command("alert", ["add", "first"])
+	main.run_cli_command("alert", ["add", "second"])
+	if remove_first:
+		main.run_cli_command("alert", ["remove", "1"])
+		main.run_cli_command("alert", ["remove", "2"])
+	capsys.readouterr()
+
+	main.run_cli_command("alert", ["clear"])
+	assert f"Removed {0 if remove_first else 2} alert(s)." in capsys.readouterr().out
+	main.run_cli_command("alert", ["add", "new"])
+	assert "Alert 1 posted." in capsys.readouterr().out
+	with connect() as connection:
+		assert alerts.add_alert(connection, "next") == 2
+
+
+def test_clear_alerts_rolls_back_ids_with_deleted_alerts():
+	with connect() as connection:
+		alerts.add_alert(connection, "first")
+		alerts.add_alert(connection, "second")
+
+	with pytest.raises(RuntimeError, match="abort"):
+		with connect() as connection:
+			alerts.clear_alerts(connection)
+			raise RuntimeError("abort")
+
+	with connect() as connection:
+		assert [row["id"] for row in alerts.list_alerts(connection)] == [1, 2]
+		assert alerts.add_alert(connection, "third") == 3

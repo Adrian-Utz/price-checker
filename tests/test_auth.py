@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-import main
+from app import runtime as main
 from utils import auth
 from utils.database import admin_exists, connect
 from utils.users import create_user, local_user_id, validate_password

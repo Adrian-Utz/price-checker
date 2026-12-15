@@ -1,0 +1,28 @@
+<!--
+Contians the section for user link input. 
+
+Last Update: 12/14/2026
+Written on: 7/29/2026
+Written by: AJ Utz
+-->
+
+<section>
+    <!--In this section we have a place for user input, and the option to track another store-->
+    <h2>Track a product</h2>
+    <!--Here the user inputs a link to a supported retailer and the program adds it to the list-->
+    <form method="post" action="{{ url_for('add_url', list=selected_list) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if add_targets %}
+        <label for="add-target">Add to list</label>
+        <select id="add-target" name="list_id" required>
+            {% if add_targets | length > 1 %}<option value="" disabled {{ 'selected' if not selected_list }}>Choose a list</option>{% endif %}
+            {% for target in add_targets %}<option value="{{ target.id }}" {{ 'selected' if target.id == selected_list }}>{{ target.name }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <input name="url" type="url" placeholder="Paste a product URL here" aria-label="Product URL" required>
+        <button {% if not add_targets %}disabled{% endif %}>Add URL</button>
+        <label class="duplicate-option"><input name="allow_duplicate" type="checkbox"> Track another store</label>
+    </form>
+    {% if not add_targets %}<p class="help">There is no list to add to yet. Create one under Lists first.</p>{% endif %}
+    <p class="help">Supported now: Walmart and Home Depot (via SerpApi), plus Walmart, Home Depot, Lowes, Ace Hardware, and Sams Club (via Unwrangle). Check “Track another store” when adding the same product for a different store. Each list has its own item limit.</p>
+</section>

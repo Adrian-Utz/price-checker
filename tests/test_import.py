@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-import main
+from app import runtime as main
 from utils.database import connect
 from utils.lists import create_list, ensure_personal_list
 from utils.users import create_user, local_user_id
@@ -173,6 +173,20 @@ def test_import_respects_the_per_user_product_limit(two_users, monkeypatch):
 	full = upload(alice, "b.json", payload({"url": "https://www.walmart.com/ip/new/9"}))
 	#Assert that the responce contains the message indicating the product is at it's limit.
 	assert "already at its limit" in alice.get(full.location).get_data(as_text=True)
+
+
+def test_import_uses_list_limit_and_counts_duplicate_items(two_users):
+	with connect() as connection:
+		list_id = ensure_personal_list(connection, two_users.ids["alice"])
+		connection.execute("UPDATE lists SET max_products = 3 WHERE id = ?", (list_id,))
+		connection.executemany(
+			"INSERT INTO products (list_id, url, source) VALUES (?, ?, 'Walmart')",
+			[(list_id, URL), (list_id, URL)],
+		)
+	client = two_users("alice")
+	response = upload(client, "a.json", payload(*[{"url": f"https://www.walmart.com/ip/p/{i}"} for i in range(2)]), list_id=str(list_id))
+	assert "1 skipped because the watchlist limit is 3" in client.get(response.location).get_data(as_text=True)
+	assert rows("SELECT COUNT(*) FROM products WHERE list_id = ?", list_id)[0][0] == 3
 
 
 def test_bad_rows_are_skipped_and_values_are_sanitised(two_users):

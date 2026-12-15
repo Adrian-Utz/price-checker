@@ -32,5 +32,7 @@ def remove_alert(connection: sqlite3.Connection, alert_id: int) -> bool:
 
 
 def clear_alerts(connection: sqlite3.Connection) -> int:
-	"""Remove all admin set alerts"""
-	return connection.execute("DELETE FROM server_alerts").rowcount
+	"""Remove all alerts and reset their ID sequence."""
+	count = connection.execute("DELETE FROM server_alerts").rowcount
+	connection.execute("DELETE FROM sqlite_sequence WHERE name = ?", ("server_alerts",))
+	return count

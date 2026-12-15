@@ -14,9 +14,11 @@ SerpApi API Currently Implemented:
 - Home Depot
 Planned:
 - Amazon
+- Lowe's
 
 Use SerpApi to fetch product information, and keep it in lists.
 The free version of SerpApi allows for 250 searches per month, you can comfortable search 57ish items per week, or 8 items a day.
+Lowe's product search might be added soon. The search engine was added recently.
 
 Last Update: 10/1/2026
 Written on: 7/27/2026
@@ -39,7 +41,7 @@ def parse_price(value: Any) -> float | None:
     #Check if the value is an int or a float
     if isinstance(value, (int, float)):
         return float(value)
-    #Use regular expressions t find all price pattens in the string value
+    #Use regular expressions to find all price pattens in the string value
     matches = re.findall(r"(?:\$|USD\s*)(\d{1,5}(?:,\d{3})?(?:\.\d{2})?)", str(value), re.IGNORECASE)
     #convert matched strings to floats, replace commas with dots
     values = [float(match.replace(",", "")) for match in matches]
