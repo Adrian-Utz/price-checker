@@ -1,6 +1,7 @@
 import random
 import sqlite3
 import time
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import date, datetime
@@ -27,6 +28,7 @@ def run_scan(
 	cache_is_fresh: Callable[[str | None], bool],
 	min_delay_seconds: float,
 	refresh_product: ProductRefresh,
+	max_workers: int = 1,
 ) -> bool:
 	"""
 	## Runs a full scan of one user's products.
@@ -47,6 +49,7 @@ def run_scan(
 	finished = scan_products(
 		products, force=developer_mode, cache_is_fresh=cache_is_fresh,
 		min_delay_seconds=min_delay_seconds, refresh_product=refresh_product,
+		max_workers=max_workers,
 	)
 	with connect() as connection:
 		connection.execute("UPDATE scans SET completed_at = ?, status = ? WHERE id = ?", (utc_now().isoformat(), "completed" if finished else "stopped", scan_id))
@@ -55,10 +58,17 @@ def run_scan(
 
 def scan_products(
 	products: list[sqlite3.Row], *, force: bool, cache_is_fresh: Callable[[str | None], bool],
-	min_delay_seconds: float, refresh_product: ProductRefresh,
+	min_delay_seconds: float, refresh_product: ProductRefresh, max_workers: int = 1,
 ) -> bool:
 	previous_fetch = 0.0 #initialize a variable to track the time between fetches
 	finished = True
+
+	if max_workers > 1:
+		return _scan_products_concurrently(
+			products, force=force, cache_is_fresh=cache_is_fresh,
+			min_delay_seconds=min_delay_seconds, refresh_product=refresh_product,
+			max_workers=min(max_workers, 2),
+		)
 
 	#Iterate over each product in the list
 	for product in products:
@@ -73,6 +83,39 @@ def scan_products(
 		except BudgetExceeded:
 			finished = False #Stop here; a 'stopped' scan doesn't use up the day's one completed scan
 			break
+	return finished
+
+
+def _scan_products_concurrently(
+	products: list[sqlite3.Row], *, force: bool, cache_is_fresh: Callable[[str | None], bool],
+	min_delay_seconds: float, refresh_product: ProductRefresh, max_workers: int,
+) -> bool:
+	previous_fetch = 0.0
+	finished = True
+	pending: set[Future[None]] = set()
+	with ThreadPoolExecutor(max_workers=max_workers) as executor:
+		for product in products:
+			if not force and product["price"] is not None and not product["error"] and cache_is_fresh(product["checked_at"]):
+				continue
+			time.sleep(max(0, min_delay_seconds + random.uniform(0, 2) - (time.monotonic() - previous_fetch)))
+			previous_fetch = time.monotonic()
+			while len(pending) >= max_workers:
+				completed, pending = wait(pending, return_when=FIRST_COMPLETED)
+				for future in completed:
+					try:
+						future.result()
+					except BudgetExceeded:
+						finished = False
+				if not finished:
+					break
+			if not finished:
+				break
+			pending.add(executor.submit(refresh_product, product))
+		for future in pending:
+			try:
+				future.result()
+			except BudgetExceeded:
+				finished = False
 	return finished
 
 

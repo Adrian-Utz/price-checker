@@ -20,6 +20,10 @@ function exportChartImage(button) {
 			})
 			.then(function (chart) {
 				downloadChartImage(chart, `${button.dataset.filename}-full-history`, svg);
+			})
+			.catch(function (error) {
+				console.error(error);
+				alert("Could not load price history. Please try again.");
 			});
 		return;
 	}
@@ -49,6 +53,10 @@ function downloadChartImage(serializedSvg, filename, sourceSvg) {
 		link.href = canvas.toDataURL("image/png");
 		link.click();
 	};
+	image.onerror = function (event) {
+		console.error("Could not load chart image.", event);
+		alert("Could not create the chart image. Please try again.");
+	};
 	image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
 
@@ -72,6 +80,10 @@ function setChartRange(button) {
 		})
 		.then(function (chart) {
 			panel.querySelector(".chart-container").innerHTML = chart;
+		})
+		.catch(function (error) {
+			console.error(error);
+			alert("Could not load price history. Please try again.");
 		})
 		.finally(function () {
 			button.disabled = false;

@@ -75,6 +75,14 @@ def test_wrong_password_and_unknown_user_look_identical(lan):
 	assert strip_token(wrong) == strip_token(unknown)
 
 
+def test_sql_injection_in_username_does_not_authenticate(lan):
+	client, response = sign_in(username="alice' --")
+
+	assert response.status_code == 401
+	with client.session_transaction() as session:
+		assert "user_id" not in session
+
+
 def test_local_placeholder_account_can_never_log_in(lan):
 	#Sign in with the local placeholder account and expect a 401 unauthorized status code
 	assert sign_in(username="local", password="!")[1].status_code == 401

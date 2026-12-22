@@ -1,2 +1,2 @@
 #Here is the version Number to be called to other programs.
-VERSION_NUMBER = "0.1.7"
+VERSION_NUMBER = "0.1.8"

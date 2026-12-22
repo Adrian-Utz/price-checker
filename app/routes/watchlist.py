@@ -350,10 +350,13 @@ def recheck_url(product_id: int):
 	if limited:
 		return limited
 	try:
-		with runtime.list_scan_lock_for(product["list_id"]):
-			runtime.refresh_product(product)
+		with runtime.scheduled_scan_gate.user_operation():
+			with runtime.list_scan_lock_for(product["list_id"]):
+				runtime.refresh_product(product)
 	except runtime.BudgetExceeded as error:
 		return redirect(url_for("index", message=str(error)))
+	except runtime.ScheduledScanBusy:
+		return redirect(url_for("index", message=runtime.SCHEDULED_SCAN_BUSY_MESSAGE))
 
 	return redirect(url_for("index", message="Re-checked that item."))
 
@@ -373,34 +376,38 @@ def recheck_selected():
 	if limited:
 		return limited
 	lock = runtime.scan_lock_for(user_id)
-	if not lock.acquire(blocking=False):
-		return redirect(url_for("index", message="A check is already running for your account."))
 	try:
-		with runtime.connect() as connection:
-			products = connection.execute(
-				f"SELECT * FROM products WHERE list_id IN ({runtime.shared_lists.MEMBER_LISTS_SQL}) AND id IN ({placeholders}) ORDER BY id", [user_id, *selected_ids]
-			).fetchall()
+		with runtime.scheduled_scan_gate.user_operation():
+			if not lock.acquire(blocking=False):
+				return redirect(url_for("index", message="A check is already running for your account."))
+			try:
+				with runtime.connect() as connection:
+					products = connection.execute(
+						f"SELECT * FROM products WHERE list_id IN ({runtime.shared_lists.MEMBER_LISTS_SQL}) AND id IN ({placeholders}) ORDER BY id", [user_id, *selected_ids]
+					).fetchall()
 
-		previous_fetch = 0.0
-		checked = 0
-		budget_message = None
+				previous_fetch = 0.0
+				checked = 0
+				budget_message = None
 
-		with ExitStack() as stack:
-			for list_id in sorted({product["list_id"] for product in products}):
-				stack.enter_context(runtime.list_scan_lock_for(list_id))
-			for product in products:
-				#Keep the same pacing as a full scan so a large selection doesn't hammer the APIs
-				if previous_fetch:
-					time.sleep(max(0, runtime.MIN_DELAY_SECONDS + random.uniform(0, 2) - (time.monotonic() - previous_fetch)))
-				previous_fetch = time.monotonic()
-				try:
-					runtime.refresh_product(product)
-				except runtime.BudgetExceeded as error:
-					budget_message = str(error)
-					break
-				checked += 1
-	finally:
-		lock.release()
+				with ExitStack() as stack:
+					for list_id in sorted({product["list_id"] for product in products}):
+						stack.enter_context(runtime.list_scan_lock_for(list_id))
+					for product in products:
+						#Keep the same pacing as a full scan so a large selection doesn't hammer the APIs
+						if previous_fetch:
+							time.sleep(max(0, runtime.MIN_DELAY_SECONDS + random.uniform(0, 2) - (time.monotonic() - previous_fetch)))
+						previous_fetch = time.monotonic()
+						try:
+							runtime.refresh_product(product)
+						except runtime.BudgetExceeded as error:
+							budget_message = str(error)
+							break
+						checked += 1
+			finally:
+				lock.release()
+	except runtime.ScheduledScanBusy:
+		return redirect(url_for("index", message=runtime.SCHEDULED_SCAN_BUSY_MESSAGE))
 	message = f"Re-checked {checked} selected item{'s' if checked != 1 else ''}."
 	if budget_message:
 		message = f"{message} {budget_message}"
@@ -412,15 +419,19 @@ def scan():
 	"""Check if a scan is allowed for the user, if so run the scan"""
 	user_id = runtime.current_user_id()
 	lock = runtime.scan_lock_for(user_id)
-	if not lock.acquire(blocking=False):
-		return redirect(url_for("index", message="A scan is already running for your account."))
 	try:
-		override = runtime.user_overrides_limits(user_id)
-		if not runtime.scan_allowed(user_id, override=override):
-			return redirect(url_for("index", message="Only one completed scan is allowed per day."))
-		finished = runtime.run_scan(user_id, override=override)
-	finally:
-		lock.release()
+		with runtime.scheduled_scan_gate.user_operation():
+			if not lock.acquire(blocking=False):
+				return redirect(url_for("index", message="A scan is already running for your account."))
+			try:
+				override = runtime.user_overrides_limits(user_id)
+				if not runtime.scan_allowed(user_id, override=override):
+					return redirect(url_for("index", message="Only one completed scan is allowed per day."))
+				finished = runtime.run_scan(user_id, override=override)
+			finally:
+				lock.release()
+	except runtime.ScheduledScanBusy:
+		return redirect(url_for("index", message=runtime.SCHEDULED_SCAN_BUSY_MESSAGE))
 
 	if finished is False:
 		return redirect(url_for("index", message="Scan stopped: the daily API budget ran out. It resets at midnight UTC."))

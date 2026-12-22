@@ -12,8 +12,8 @@ It runs three ways:
 
 **Written by:** AJ Utz  
 **Written on:** 7/27/2026  
-**Last Update on:** 12/15/2026  
-**Latest Version:** 0.1.7
+**Last Update on:** 12/22/2026  
+**Latest Version:** 0.1.8
 
 ## Main Capabilities
 
@@ -89,7 +89,7 @@ There is also a systemd unit for running without Docker. See [docs/deployment.md
 - Admins and sub-admins can expand **Edit items** on a list to delete selected items and their price history, or move or copy selected items and their complete price history to another list. Copying leaves the originals in place. Duplicates remain separate, and missing saved stores are copied to the destination without changing existing destination stores. If a selected store is saved in neither list, add it before moving or copying. Moves and copies must fit the destination's item limit. Only empty lists can be deleted; deleting one also removes its memberships, saved stores and schedules. In local mode, use **Lists** to delete items.
 - Use **Filter watchlist by list** to show one assigned list or all assigned lists. Administrators select the destination under **Add to list** when tracking a product, including lists they are not assigned to; the watchlist itself only shows assigned lists. The filter does not restrict daily checks or exports.
 - Open **Schedules** to create, disable, enable, or delete multiple per-list scans (also available in local mode). Choose a future UTC start and a one-time, daily, weekly, or monthly recurrence; monthly runs skip months without that date. The app must be running at the scheduled minute: missed runs are not replayed. Local automatic tab-close shutdown stops the scheduler too.
-- Scheduled scans normally honor the cache and configured daily per-user and global API budgets, charged to the administrator who created the schedule. Force refresh bypasses both budgets and the cache but still counts calls; it can consume significant paid credits. Overlapping scans wait their turn. Runs are skipped if the creator is disabled or no longer an administrator. Deleting the creator or list deletes its schedules. The page shows the latest run status; check individual products for fetch errors. Disabling or deleting a schedule cancels queued runs but not running scans; queued work is lost if the server stops.
+- Scheduled scans normally honor the cache and configured daily per-user and global API budgets, charged to the administrator who created the schedule. Force refresh bypasses both budgets and the cache but still counts calls; it can consume significant paid credits. Each scheduled scan runs exclusively: requests already in progress finish first, and new user-triggered API requests (including admins) receive a retry message until it ends. Overlapping scheduled scans wait their turn. The Schedule page has an opt-in setting for up to two concurrent requests for scheduled scans only, across all providers; user-triggered scans remain sequential. Runs are skipped if the creator is disabled or no longer an administrator. Deleting the creator or list deletes its schedules. The page shows the latest run status; check individual products for fetch errors. Disabling or deleting a schedule cancels queued runs but not running scans; queued work is lost if the server stops.
 - `PRICE_CHECKER_SCHEDULED_SCAN_HOUR` remains a separate legacy daily scan of enabled accounts; it can run alongside per-list schedules. It ignores the account checkbox and retains its previous behavior: administrator scans bypass the daily scan, cache and API budget limits.
 - `PRICE_CHECKER_REGISTRATION` is `admin` (default, no sign-up page), `invite` (single-use links) or `open`.
 - Passwords are 10 to 256 characters with no complexity rules. Five failed logins lock an account for 15 minutes, and each address is rate limited.
@@ -226,7 +226,6 @@ Only check pages where automated access is permitted by the site's terms and app
 - SerpApi has many other APIs that don't fit this project. Perhaps an offshoot program (social media analytics).
 - Password resets by email or security questions, and a forced password change after an admin reset.
 - Dev mode tools: fixture generator, parser validation panel, API health dashboard, dry-run mode.
-- Better list management. Front end list editor. Allow the user to move products to different lists.
 
 ### Implemented / Fixed
 
@@ -246,3 +245,4 @@ Only check pages where automated access is permitted by the site's terms and app
 - Search the same item through multiple stores, and store-specific search.
 - Themes, a `.env` editor (local mode), togglable local shutdown, and page scroll persistence.
 - On Python 3.15 and newer, selected imports are loaded only when first used.
+- Better list management. Front end list editor. Allow the user to move products to different lists.

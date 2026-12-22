@@ -8,6 +8,9 @@ import pytest
 # Must run before main/utils.database are imported so tests never touch the real database or .env mode.
 dotenv.load_dotenv = lambda *args, **kwargs: False #A developer's real .env (override=True) would otherwise beat the settings below
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="price-checker-tests-"))
+os.environ.pop("PRICE_CHECKER_ALLOWED_HOSTS", None) #Caused problem when running with VS Code's testing suite.
+os.environ.pop("PRICE_CHECKER_REGISTRATION", None) #Ditto
+os.environ.pop("PRICE_CHECKER_SCHEDULED_SCAN_THREADS", None)
 os.environ["PRICE_CHECKER_MODE"] = "local"
 os.environ["PRICE_CHECKER_DATA_DIR"] = str(_TEST_DIR)
 os.environ["PRICE_CHECKER_DB"] = str(_TEST_DIR / "import.sqlite3")

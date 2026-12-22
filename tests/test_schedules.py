@@ -3,6 +3,7 @@ import queue
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from threading import Barrier, BrokenBarrierError, Lock
 
 import pytest
 
@@ -60,9 +61,37 @@ def test_schedule_page_permissions_and_validation(monkeypatch):
 	assert admin_client.post(f"/admin/schedules/{row['id']}/delete").status_code == 404
 
 
+def test_scheduled_scan_multithreading_toggle_is_admin_only_and_persistent(monkeypatch, tmp_path):
+	monkeypatch.setattr(main, "SETTINGS", dataclasses.replace(main.SETTINGS, mode="lan", auth_required=True))
+	monkeypatch.setattr(main, "ENV_FILE", tmp_path / ".env")
+	monkeypatch.delenv(main.SCHEDULED_SCAN_THREADS_ENV, raising=False)
+	with connect() as connection:
+		admin = create_user(connection, "root", "correct horse battery", "admin")
+		user = create_user(connection, "alice", "correct horse battery")
+
+	def client_for(user_id):
+		client = main.app.test_client()
+		with client.session_transaction() as session:
+			session.update(user_id=user_id, sv=0, last_seen=time.time())
+		return client
+
+	admin_client, user_client = client_for(admin), client_for(user)
+	assert not main.scheduled_scan_multithreading_enabled()
+	assert "name=\"enabled\" value=\"1\" checked" not in admin_client.get("/admin/schedules").get_data(as_text=True)
+	assert user_client.post("/admin/schedules/multithreading", data={"enabled": "1"}).status_code == 403
+	assert admin_client.post("/admin/schedules/multithreading", data={"enabled": "1"}).status_code == 302
+	assert main.scheduled_scan_multithreading_enabled()
+	assert f"{main.SCHEDULED_SCAN_THREADS_ENV}=1" in (tmp_path / ".env").read_text(encoding="utf-8")
+	assert "name=\"enabled\" value=\"1\" checked" in admin_client.get("/admin/schedules").get_data(as_text=True)
+	assert admin_client.post("/admin/schedules/multithreading").status_code == 302
+	assert not main.scheduled_scan_multithreading_enabled()
+	assert f"{main.SCHEDULED_SCAN_THREADS_ENV}=0" in (tmp_path / ".env").read_text(encoding="utf-8")
+
+
 def test_csrf_required_for_schedule_changes(monkeypatch):
 	monkeypatch.setitem(main.app.config, "CSRF_ENABLED", True)
 	assert main.app.test_client().post("/admin/schedules/create").status_code == 400
+	assert main.app.test_client().post("/admin/schedules/multithreading", data={"enabled": "1"}).status_code == 400
 
 
 def test_local_owner_can_open_schedule_page():
@@ -118,6 +147,74 @@ def test_scheduled_list_respects_cache_and_budget_or_forces(monkeypatch):
 	with connect() as connection:
 		assert connection.execute("SELECT calls FROM api_spend WHERE user_id = ?", (owner,)).fetchone()[0] == 4
 		assert connection.execute("SELECT last_status FROM scan_schedules").fetchone()[0] == "completed"
+
+
+def test_scheduled_list_uses_two_workers_for_mixed_providers_when_enabled(monkeypatch):
+	monkeypatch.setenv(main.SCHEDULED_SCAN_THREADS_ENV, "1")
+	monkeypatch.setattr(main, "provider_ready", lambda provider: True)
+	monkeypatch.setattr(main, "MIN_DELAY_SECONDS", 0)
+	monkeypatch.setattr("utils.scanner.random.uniform", lambda *_: 0)
+	monkeypatch.setattr("utils.scanner.time.sleep", lambda _: None)
+	barrier = Barrier(2)
+	lock = Lock()
+	active = 0
+	maximum_active = 0
+	seen_providers = []
+
+	def record_fetch(product, **kwargs):
+		nonlocal active, maximum_active
+		with lock:
+			active += 1
+			maximum_active = max(maximum_active, active)
+			seen_providers.append(product["api_provider"])
+		try:
+			try:
+				barrier.wait(timeout=1)
+			except BrokenBarrierError:
+				pass
+		finally:
+			with lock:
+				active -= 1
+
+	monkeypatch.setattr(main, "_refresh_product", record_fetch)
+	with connect() as connection:
+		owner = local_user_id(connection)
+		list_id = create_list(connection, "Mixed providers")
+		providers = ["serpapi", "unwrangle", "apify", "auto"]
+		for provider in providers:
+			connection.execute(
+				"INSERT INTO products (user_id, list_id, url, source, api_provider) VALUES (?, ?, ?, 'Test', ?)",
+				(owner, list_id, f"https://example.com/{provider}", provider),
+			)
+		connection.execute(
+			"INSERT INTO scan_schedules (list_id, created_by, start_at, frequency, last_occurrence) VALUES (?, ?, '2030-01-31T12:30', 'daily', '2030-01-31T12:30')",
+			(list_id, owner),
+		)
+		row = connection.execute("SELECT * FROM scan_schedules").fetchone()
+
+	main.run_list_schedule(row, "2030-01-31T12:30")
+	assert maximum_active == 2
+	assert sorted(seen_providers) == sorted(providers)
+	with connect() as connection:
+		assert connection.execute("SELECT last_status FROM scan_schedules").fetchone()[0] == "completed"
+
+
+def test_user_scan_is_rejected_during_scheduled_scan(monkeypatch):
+	monkeypatch.setattr(main, "run_scan", lambda *args, **kwargs: pytest.fail("User scan ran during a scheduled scan."))
+	client = main.app.test_client()
+	with main.scheduled_scan_gate.scheduled_scan():
+		response = client.post("/scan")
+	assert response.status_code == 302
+	assert "scheduled+scan+is+running" in response.location.lower()
+
+
+def test_legacy_daily_scan_uses_opt_in_worker_count(monkeypatch):
+	monkeypatch.setenv(main.SCHEDULED_SCAN_THREADS_ENV, "1")
+	monkeypatch.setattr(main, "provider_ready", lambda provider: True)
+	worker_counts = []
+	monkeypatch.setattr(main, "_run_scan", lambda **kwargs: worker_counts.append(kwargs["max_workers"]) or True)
+	main.run_scheduled_scans()
+	assert worker_counts == [2]
 
 
 def test_local_schedules_follow_first_admin():

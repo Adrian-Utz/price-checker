@@ -31,7 +31,7 @@ Tests that run in both LAN and public mode have the mode in their name, for exam
 | `test_main.py` | `python -m pytest -q tests\test_main.py` | Core app: URL parsing, scanning, price history, charts, routes in local mode |
 | `test_config.py` | `python -m pytest -q tests\test_config.py` | Mode/host/port/TLS settings, startup refusals, secret file, database migrations |
 | `test_users.py` | `python -m pytest -q tests\test_users.py` | Multi-user data model, per-user ownership, 404 on other users' ids, local-data migration |
-| `test_auth.py` | `python -m pytest -q tests\test_auth.py` | Login/logout, sessions, lockout, rate limits, registration, invites, admin pages, CLI commands |
+| `test_auth.py` | `python -m pytest -q tests\test_auth.py` | Login/logout, sessions, lockout, rate limits, SQL injection, registration, invites, admin pages, CLI commands |
 | `test_import.py` | `python -m pytest -q tests\test_import.py` | Per-user import and export (JSON, CSV, SQLite) |
 | `test_hardening.py` | `python -m pytest -q tests\test_hardening.py` | Disabled routes, security headers, CSP, Host allowlist, CSRF, API budgets, re-check limits |
 | `test_serving.py` | `python -m pytest -q tests\test_serving.py` | Server selection, self-signed certificates, LAN URL, gunicorn options, scheduler |

@@ -1,18 +1,24 @@
 /*
 Contains actions for moving items in a list.
 
-Last Update: 12/10/2026
+Last Update: 12/17/2026
 Written on: 7/29/2026
 Written by: AJ Utz
 */
 
 window.confirmationFor = function (form, submitter) {
 	if (!form.matches(".move-items-form")) { return null; }
-	const deleting = submitter && submitter.value === "delete";
-	const copying = submitter && submitter.value === "copy";
+	const deleting = submitter?.value === "delete";
+	const copying = submitter?.value === "copy";
 	const count = form.querySelectorAll('input[name="product_ids"]:checked').length;
 	if (!count) {
-		return { message: `Select at least one item to ${deleting ? "delete" : copying ? "copy" : "move"}.`, notice: true };
+		// This way allows for more actions
+		const [action] = [
+			[deleting, "delete"],
+			[copying, "copy"],
+			[true, "move"],
+		].find(([condition]) => condition);
+		return { message: `Select at least one item to ${action}.`, notice: true };
 	}
 	if (deleting) {
 		return { message: `Delete ${count} item${count === 1 ? "" : "s"} from ${form.dataset.source}? Their entire price history will be permanently deleted.` };

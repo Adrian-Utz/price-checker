@@ -19,6 +19,7 @@ __lazy_modules__ = {
 	"charting",
 	"watchlist_io",
 	"scanner",
+	"scan_gate",
 	"version",
 	"check_for_update",
 }
@@ -83,6 +84,7 @@ from utils.scanner import (
 	scan_products,
 	scan_allowed as _scan_allowed,
 )
+from utils.scan_gate import ScheduledScanBusy, ScheduledScanGate
 from utils.providers import (
 	API_PROVIDERS,
 	ITEM_PROVIDERS,
@@ -120,6 +122,9 @@ DEV_RESPONSE_KEEP = 1000 #Saved API responses kept in hosted modes
 MAX_URLS = max(20, min(int(os.environ.get("PRICE_CHECKER_MAX_URLS", "100")), 100))
 CACHE_HOURS = max(1, int(os.environ.get("PRICE_CHECKER_CACHE_HOURS", "24")))
 MIN_DELAY_SECONDS = max(1.0, float(os.environ.get("PRICE_CHECKER_MIN_DELAY", "4")))
+MAX_SCHEDULED_SCAN_WORKERS = 2
+SCHEDULED_SCAN_THREADS_ENV = "PRICE_CHECKER_SCHEDULED_SCAN_THREADS"
+SCHEDULED_SCAN_BUSY_MESSAGE = "A scheduled scan is running. Please try again later."
 MAX_FULL_CHART_WIDTH = 2400
 DEFAULT_CHART_RANGE_DAYS = 30
 API_USAGE_CACHE_SECONDS = 300
@@ -146,6 +151,7 @@ user_scan_locks_guard = threading.Lock()
 list_schedule_locks: dict[int, threading.RLock] = {}
 list_schedule_locks_guard = threading.Lock()
 scheduled_list_queue: queue.Queue[tuple[sqlite3.Row, str]] = queue.Queue()
+scheduled_scan_gate = ScheduledScanGate()
 api_usage = {
 	"serpapi_remaining": None,
 	"serpapi_monthly_limit": None,
@@ -289,7 +295,12 @@ def api_usage_summary() -> dict[str, int | float | None]:
 				serpapi_usage_checked_at = now
 		if should_refresh:
 			try:
-				usage = SerpApiClient().account_usage()
+				with scheduled_scan_gate.user_operation():
+					usage = SerpApiClient().account_usage()
+			except ScheduledScanBusy:
+				with api_usage_lock:
+					if serpapi_usage_checked_at == now:
+						serpapi_usage_checked_at = 0.0
 			except Exception:
 				pass
 			else:
@@ -332,6 +343,21 @@ def save_env_file_text(content: str) -> None:
 	ENV_FILE.write_text(normalized, encoding="utf-8")
 	load_dotenv(ENV_FILE, override=True)
 	invalidate_api_usage()
+
+
+def scheduled_scan_multithreading_enabled() -> bool:
+	return os.environ.get(SCHEDULED_SCAN_THREADS_ENV, "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def scheduled_scan_worker_count() -> int:
+	return MAX_SCHEDULED_SCAN_WORKERS if scheduled_scan_multithreading_enabled() else 1
+
+
+def set_scheduled_scan_multithreading(enabled: bool) -> None:
+	value = "1" if enabled else "0"
+	content = update_env_setting(read_env_file_text(), SCHEDULED_SCAN_THREADS_ENV, value)
+	save_env_file_text(content)
+	os.environ[SCHEDULED_SCAN_THREADS_ENV] = value
 
 
 def update_env_setting(content: str, key: str, value: str) -> str:
@@ -421,49 +447,54 @@ def schedule_shutdown() -> None:
 		shutdown_timer.start()
 
 
-def run_scan(user_id: int, *, override: bool | None = None) -> bool:
-	if override is None:
-		override = user_overrides_limits(user_id)
-	with connect() as connection:
-		list_ids = [row["list_id"] for row in connection.execute("SELECT list_id FROM list_members WHERE user_id = ? ORDER BY list_id", (user_id,))]
-	with ExitStack() as stack:
-		for list_id in list_ids:
-			stack.enter_context(list_scan_lock_for(list_id))
-		return _run_scan(
-			user_id=user_id,
-			connect=connect,
-			utc_now=utc_now,
-			developer_mode=override,
-			cache_is_fresh=cache_is_fresh,
-			min_delay_seconds=MIN_DELAY_SECONDS,
-			refresh_product=lambda product: refresh_product(product, bypass_limits=override),
-		)
+def run_scan(user_id: int, *, override: bool | None = None, scheduled: bool = False) -> bool:
+	gate = scheduled_scan_gate.scheduled_operation() if scheduled else scheduled_scan_gate.user_operation()
+	with gate:
+		if override is None:
+			override = user_overrides_limits(user_id)
+		with connect() as connection:
+			list_ids = [row["list_id"] for row in connection.execute("SELECT list_id FROM list_members WHERE user_id = ? ORDER BY list_id", (user_id,))]
+		with ExitStack() as stack:
+			for list_id in list_ids:
+				stack.enter_context(list_scan_lock_for(list_id))
+			return _run_scan(
+				user_id=user_id,
+				connect=connect,
+				utc_now=utc_now,
+				developer_mode=override,
+				cache_is_fresh=cache_is_fresh,
+				min_delay_seconds=MIN_DELAY_SECONDS,
+				refresh_product=lambda product: refresh_product(product, bypass_limits=override, scheduled=scheduled),
+				max_workers=scheduled_scan_worker_count() if scheduled else 1,
+			)
 
 
-def refresh_product(product: sqlite3.Row, *, bypass_limits: bool | None = None) -> None:
+def refresh_product(product: sqlite3.Row, *, bypass_limits: bool | None = None, scheduled: bool = False) -> None:
 	"""Reserve the credit before fetching so a budget failure does not become a fetch error.
 	Calls bypassing budgets are still counted (a limit of 0 means unlimited).
 	A scan carries the user who started it; anything else (a re-check) is paid for by the signed-in user."""
-	columns = product.keys()
-	if "charge_user_id" in columns:
-		payer = product["charge_user_id"]
-	elif has_request_context():
-		payer = current_user_id()
-	else:
-		payer = product["user_id"]
-	unlimited = user_overrides_limits(payer) if bypass_limits is None else bypass_limits
-	with connect() as connection:
-		reserve_api_call(
-			connection, payer,
-			user_limit=0 if unlimited else SETTINGS.user_daily_api_calls,
-			global_limit=0 if unlimited else SETTINGS.global_daily_api_calls,
+	gate = scheduled_scan_gate.scheduled_operation() if scheduled else scheduled_scan_gate.user_operation()
+	with gate:
+		columns = product.keys()
+		if "charge_user_id" in columns:
+			payer = product["charge_user_id"]
+		elif has_request_context():
+			payer = current_user_id()
+		else:
+			payer = product["user_id"]
+		unlimited = user_overrides_limits(payer) if bypass_limits is None else bypass_limits
+		with connect() as connection:
+			reserve_api_call(
+				connection, payer,
+				user_limit=0 if unlimited else SETTINGS.user_daily_api_calls,
+				global_limit=0 if unlimited else SETTINGS.global_daily_api_calls,
+			)
+		_refresh_product(
+			product,
+			connect=connect,
+			utc_now=utc_now,
+			fetch_product=fetch_product,
 		)
-	_refresh_product(
-		product,
-		connect=connect,
-		utc_now=utc_now,
-		fetch_product=fetch_product,
-	)
 
 
 def scan_allowed(user_id: int, *, override: bool | None = None) -> bool:

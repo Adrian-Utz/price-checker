@@ -62,7 +62,8 @@ Written by: AJ Utz
 			<div class="header-actions">
 				<label for="theme-select">Theme</label>
 					<select id="theme-select" class="theme-dropdown">
-						<option value="default">Warm</option>
+						<option value="default">Light</option>
+						<option value="warm">Warm</option>
 						<option value="ocean">Ocean</option>
 						<option value="forest">Forest</option>
 						<option value="midnight">Midnight</option>
@@ -81,8 +82,8 @@ Written by: AJ Utz
 				</span>
 				{% endif %}
 				{% if not accounts_enabled and is_admin %}<a href="{{ url_for('admin_lists') }}">Lists</a> <a href="{{ url_for('admin_schedules') }}" id="local-schedules-link">Schedules</a>{% endif %}
-				<!--Env editor button-->
 				{% if edit_env %}
+				<!--Env editor button-->
 				<button class="env-button" type="button" data-open-dialog="env-editor">Edit .env</button>
 				{% endif %}
 			</div>

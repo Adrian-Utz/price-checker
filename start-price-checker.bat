@@ -1,4 +1,7 @@
 @echo off
+:: Use this if you don't want the CLI
+:: python python "%~dp0main.py"
+
 :: Use this one if you didn't activate a virtual enviroment
 :: python "%~dp0main.py" cli
 

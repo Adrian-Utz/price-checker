@@ -1,7 +1,7 @@
 /*
-Restores the last know scroll location
+Restores the last known scroll location
 
-Last Update: 12/10/2026
+Last Update: 12/17/2026
 Written on: 7/29/2026
 Written by: AJ Utz
 */
@@ -9,7 +9,7 @@ Written by: AJ Utz
 document.addEventListener("DOMContentLoaded", function () {
 	const scrollPosition = sessionStorage.getItem("scrollPosition");
 	if (scrollPosition) {
-		window.scrollTo(0, parseInt(scrollPosition, 10));
+		window.scrollTo(0, Number.parseInt(scrollPosition, 10)); // Reduce global method
 	}
 });
 

@@ -16,6 +16,16 @@
 	<p class="help">Schedule individual lists in UTC. The app must be running at the scheduled time; missed runs are skipped. Monthly schedules run only in months containing the selected day.</p>
 	<p class="help">Normal scans respect the cache and the creator's configured per-user and server-wide daily API budgets. Force refresh bypasses both budgets and the cache and can spend API credits. Calls are still counted against the creator.</p>
 	<p class="help">Overlapping scans wait their turn. Runs are skipped if the creator is no longer an active administrator. Disabling or deleting a schedule cancels queued runs, but does not stop a scan already in progress.</p>
+	<p class="help">Scheduled scans run exclusively: API requests already in progress finish first, and new user-triggered API requests are rejected with a retry message until the scan ends.</p>
+</section>
+<section>
+	<h2>Scheduled scan concurrency</h2>
+	<p class="help">Enable at most two concurrent provider requests for scheduled scans only. This applies to every provider; user-triggered scans remain sequential, and configured request pacing still applies. Off by default.</p>
+	<form method="post" action="{{ url_for('admin_set_scheduled_scan_multithreading') }}">
+		<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+		<label><input type="checkbox" name="enabled" value="1" {% if scheduled_scan_multithreading %}checked{% endif %}> Allow two concurrent requests during scheduled scans</label>
+		<button type="submit">Save setting</button>
+	</form>
 </section>
 <section>
 	<h2>Create a schedule</h2>

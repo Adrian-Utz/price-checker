@@ -278,6 +278,7 @@ def render_schedules(message: str | None = None, error: str | None = None, statu
 	return render_template(
 		"admin_schedules.html", csrf_token=session["csrf_token"], lists=lists,
 		schedules=entries, message=message, error=error, accounts_enabled=not runtime.SETTINGS.is_local,
+		scheduled_scan_multithreading=runtime.scheduled_scan_multithreading_enabled(),
 	), status
 
 
@@ -286,6 +287,15 @@ def admin_schedules():
 	"""Redirect to the schedules page only if admin"""
 	runtime.require_admin()
 	return runtime.render_schedules(message=request.args.get("message"))
+
+
+@runtime.app.post("/admin/schedules/multithreading")
+def admin_set_scheduled_scan_multithreading():
+	runtime.require_admin()
+	enabled = request.form.get("enabled") == "1"
+	runtime.set_scheduled_scan_multithreading(enabled)
+	message = "Scheduled scan concurrency enabled." if enabled else "Scheduled scan concurrency disabled."
+	return redirect(url_for("admin_schedules", message=message))
 
 
 @runtime.app.post("/admin/schedules/create")

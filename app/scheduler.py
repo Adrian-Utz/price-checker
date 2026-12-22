@@ -29,63 +29,66 @@ def run_scheduled_scans() -> None:
 				(runtime.LOCAL_USERNAME, runtime.UNUSABLE_PASSWORD_HASH),
 			)]
 	for user_id in user_ids:
-		lock = runtime.scan_lock_for(user_id)
-		if not lock.acquire(blocking=False):
-			continue
 		try:
-			override = runtime.user_has_dev_access(user_id)
-			if runtime.scan_allowed(user_id, override=override):
-				runtime.run_scan(user_id, override=override)
+			with runtime.scheduled_scan_gate.scheduled_scan():
+				lock = runtime.scan_lock_for(user_id)
+				if not lock.acquire(blocking=False):
+					continue
+				try:
+					override = runtime.user_has_dev_access(user_id)
+					if runtime.scan_allowed(user_id, override=override):
+						runtime.run_scan(user_id, override=override, scheduled=True)
+				finally:
+					lock.release()
 		except Exception as error: #One account's failure shouldn't skip everyone else
 			print(f"Scheduled scan failed for user {user_id}: {error}")
-		finally:
-			lock.release()
 
 
 def run_list_schedule(schedule: sqlite3.Row, occurrence: str) -> None:
 	"""Set up a schedule for list checks. """
 	status, detail = "skipped", None #Initiate default status and detail
 	try:
-		#Aquire locks for the schedules creator and list ID
-		with runtime.scan_lock_for(schedule["created_by"]), runtime.list_scan_lock_for(schedule["list_id"]):
-			#Connect to the database
-			with runtime.connect() as connection:
-				#Check if the schedule is active
-				active = connection.execute(
-					"SELECT 1 FROM scan_schedules WHERE id = ? AND enabled = 1 AND list_id = ? AND created_by = ? AND generation = ?",
-					(schedule["id"], schedule["list_id"], schedule["created_by"], schedule["generation"]),
-				).fetchone()
-				if not active:
-					return
-				#Update the schedule's last status to 'running'
-				connection.execute(
-					"UPDATE scan_schedules SET last_status = 'running' WHERE id = ? AND last_occurrence = ?",
-					(schedule["id"], occurrence),
-				)
-				#Fetch the creator's details
-				creator = connection.execute("SELECT role, disabled FROM users WHERE id = ?", (schedule["created_by"],)).fetchone()
-				#Fetch products for the list
-				products = connection.execute(
-					"SELECT p.*, ? AS charge_user_id FROM products p WHERE p.list_id = ? ORDER BY p.id",
-					(schedule["created_by"], schedule["list_id"]),
-				).fetchall()
-			#Check if the creator is an active administrator
-			if creator is None or creator["disabled"] or creator["role"] not in runtime.ADMIN_ROLES:
-				detail = "The schedule creator is no longer an active administrator."
-			#Check if an API provider is set up
-			elif not runtime.provider_ready("auto"):
-				detail = "No API provider is set up."
-			else:
-				#Process the products
-				finished = runtime.scan_products(
-					products, force=bool(schedule["force"]), cache_is_fresh=runtime.cache_is_fresh,
-					min_delay_seconds=runtime.MIN_DELAY_SECONDS,
-					refresh_product=lambda product: runtime.refresh_product(product, bypass_limits=bool(schedule["force"])),
-				)
-				#Set the status based on whether the scan was finished or stopped
-				status = "completed" if finished else "stopped"
-				# Set the detail message based on the status
-				detail = "Scan processed; check individual products for fetch errors." if finished else "Daily API budget exhausted."
+		with runtime.connect() as connection:
+			active = connection.execute(
+				"SELECT 1 FROM scan_schedules WHERE id = ? AND enabled = 1 AND list_id = ? AND created_by = ? AND generation = ?",
+				(schedule["id"], schedule["list_id"], schedule["created_by"], schedule["generation"]),
+			).fetchone()
+		if not active:
+			return
+		with runtime.scheduled_scan_gate.scheduled_scan():
+			#Acquire locks only after the gate has drained user-triggered API work.
+			with runtime.scan_lock_for(schedule["created_by"]), runtime.list_scan_lock_for(schedule["list_id"]):
+				with runtime.connect() as connection:
+					active = connection.execute(
+						"SELECT 1 FROM scan_schedules WHERE id = ? AND enabled = 1 AND list_id = ? AND created_by = ? AND generation = ?",
+						(schedule["id"], schedule["list_id"], schedule["created_by"], schedule["generation"]),
+					).fetchone()
+					if not active:
+						return
+					connection.execute(
+						"UPDATE scan_schedules SET last_status = 'running' WHERE id = ? AND last_occurrence = ?",
+						(schedule["id"], occurrence),
+					)
+					creator = connection.execute("SELECT role, disabled FROM users WHERE id = ?", (schedule["created_by"],)).fetchone()
+					products = connection.execute(
+						"SELECT p.*, ? AS charge_user_id FROM products p WHERE p.list_id = ? ORDER BY p.id",
+						(schedule["created_by"], schedule["list_id"]),
+					).fetchall()
+				if creator is None or creator["disabled"] or creator["role"] not in runtime.ADMIN_ROLES:
+					detail = "The schedule creator is no longer an active administrator."
+				elif not runtime.provider_ready("auto"):
+					detail = "No API provider is set up."
+				else:
+					finished = runtime.scan_products(
+						products, force=bool(schedule["force"]), cache_is_fresh=runtime.cache_is_fresh,
+						min_delay_seconds=runtime.MIN_DELAY_SECONDS,
+						refresh_product=lambda product: runtime.refresh_product(
+							product, bypass_limits=bool(schedule["force"]), scheduled=True,
+						),
+						max_workers=runtime.scheduled_scan_worker_count(),
+					)
+					status = "completed" if finished else "stopped"
+					detail = "Scan processed; check individual products for fetch errors." if finished else "Daily API budget exhausted."
 	except Exception as error:
 		#Exeption handling
 		status, detail = "failed", str(error)
