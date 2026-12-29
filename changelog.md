@@ -245,3 +245,6 @@ Things to know
 
 # [v0.1.8](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.8)
 - Fixed some bugs in the testing suite. If some environment variables were set it caused problems for fixtures that expected requests to `localhost`. Added some error handlers in imagedowloading.js. Improved maintainability of some js files. Made a fix to the quota meters. CSS now styles the browser specific meter fill pseudo-elements. Reorganized the stylesheet.css. Added Scheduled scan exclusivity and opt-in concurrency. Scheduled scans now run one at a time through a shared [FIFO gate](https://www.geeksforgeeks.org/dsa/fifo-first-in-first-out-approach-in-programming/). User API calls submitted before the scheduled scan are allowed to finish. new user-triggered API requests get a retry message while the scan runs. Admins can enable up to 2 concurrent requests for now.(Change this later) Existing request pacing and API budgets still apply. Added coverage for gate draining and ordering
+
+# [v0.1.9](https://github.com/Adrian-Utz/price-checker/releases/tag/0.1.9)
+- Organized the css file. Implemented amazon product API for both major API providers. Added Ferguson Home product api for unwrangle.
