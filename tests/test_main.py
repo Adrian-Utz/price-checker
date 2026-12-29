@@ -8,7 +8,7 @@ import pytest
 from app.runtime import cache_is_fresh, ensure_success_status, local_calendar_date, normalize_url, parse_price, price_chart, product_query
 from api_clients.serpapi_client import SerpApiClient, SerpApiError, product_bulk_price, product_price, product_reference
 from api_clients.unwrangle_client import product_bulk_price as unwrangle_bulk_price
-from api_clients.unwrangle_client import UnwrangleClient
+from api_clients.unwrangle_client import UnwrangleClient, UnwrangleError, product_reference as unwrangle_product_reference
 
 
 def setup_module():
@@ -81,6 +81,22 @@ def test_home_depot_reference_extracts_numeric_product_id():
     assert reference.product_id == "987654321"
 
 
+@pytest.mark.parametrize("url", [
+    "https://www.amazon.com/dp/B072MQ5BRX",
+    "https://www.amazon.com/gp/product/B072MQ5BRX?th=1",
+    "https://www.amazon.com/gp/aw/d/B072MQ5BRX",
+])
+def test_amazon_reference_extracts_asin(url):
+    reference = product_reference(url)
+    assert reference.retailer == "amazon"
+    assert reference.product_id == "B072MQ5BRX"
+
+
+def test_amazon_reference_extracts_asin_from_query_parameter():
+    reference = product_reference("https://www.amazon.com/?asin=B072MQ5BRX")
+    assert reference.product_id == "B072MQ5BRX"
+
+
 def test_walmart_provider_reads_product_result(monkeypatch):
     """Test that the SerpApi client correctly processes Walmart product responses and adds currency."""
     client = SerpApiClient("test-key")
@@ -94,6 +110,78 @@ def test_walmart_provider_reads_product_result(monkeypatch):
     result = client.product("https://www.walmart.com/ip/Example-Product/123456789", store_id="3081")
     assert result == {"title": "Example Product", "price": 12.99, "currency": "USD"}
     assert calls == [("walmart_product", {"product_id": "123456789", "q": "Example Product", "store_id": "3081"})]
+
+
+def test_amazon_provider_reads_product_result_and_uses_delivery_zip(monkeypatch):
+    client = SerpApiClient("test-key")
+    calls = []
+
+    def fake_request(engine, **params):
+        calls.append((engine, params))
+        return {"product_results": {"title": "Amazon Example", "price": "$16.76"}}
+
+    monkeypatch.setattr(client, "request", fake_request)
+    result = client.product("https://www.amazon.com/dp/B072MQ5BRX", zipcode="22901")
+    assert result == {"title": "Amazon Example", "price": 16.76, "currency": "USD"}
+    assert calls == [("amazon_product", {
+        "asin": "B072MQ5BRX",
+        "amazon_domain": "amazon.com",
+        "delivery_zip": "22901",
+    })]
+
+
+def test_fetch_product_passes_amazon_zip_to_serpapi(monkeypatch):
+    from utils.providers import fetch_product
+
+    calls = []
+
+    def fake_request(self, engine, **params):
+        calls.append((engine, params))
+        return {"product_results": {"title": "Amazon Example", "price": "$16.76"}}
+
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setattr(SerpApiClient, "request", fake_request)
+    result = fetch_product(
+        "https://www.amazon.com/dp/B072MQ5BRX",
+        zipcode="22901",
+        provider="serpapi",
+        mark_serpapi_usage_stale=lambda: None,
+        update_unwrangle_usage=lambda responses: None,
+        record_dev_api_responses=lambda *args: None,
+    )
+    assert result["price"] == 16.76
+    assert calls == [("amazon_product", {
+        "asin": "B072MQ5BRX",
+        "amazon_domain": "amazon.com",
+        "delivery_zip": "22901",
+    })]
+
+
+def test_amazon_provider_requires_a_valid_asin():
+    client = SerpApiClient("test-key")
+    with pytest.raises(SerpApiError, match="valid ASIN"):
+        client.product("https://www.amazon.com/some-product")
+
+
+def test_amazon_is_available_as_a_serpapi_item_provider():
+    from utils.providers import providers_for_retailer
+
+    assert providers_for_retailer("Amazon") == ("serpapi", "unwrangle")
+    assert providers_for_retailer("amazon.com") == ("serpapi", "unwrangle")
+
+
+def test_amazon_saved_delivery_zip_requires_five_digits(monkeypatch, tmp_path):
+    from app.runtime import app, connect, init_db
+
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "invalid-amazon-zip.sqlite3")
+    init_db()
+    response = app.test_client().post("/stores/add", data={
+        "retailer": "Amazon",
+        "zipcode": "2290",
+    })
+    assert response.status_code == 302
+    with connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM stores WHERE retailer = 'Amazon'").fetchone()[0] == 0
 
 
 def test_walmart_provider_reads_product_result_without_location(monkeypatch):
@@ -199,6 +287,102 @@ def test_lowes_provider_reads_numeric_price(monkeypatch):
     })
     result = client.product("https://www.lowes.com/pd/Example-Product/123456")
     assert result["price"] == 12.99
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.amazon.com/dp/B072MQ5BRX",
+    "https://www.amazon.com/gp/product/B072MQ5BRX?th=1",
+    "https://www.amazon.com/gp/aw/d/B072MQ5BRX",
+])
+def test_unwrangle_amazon_reference_extracts_asin(url):
+    reference = unwrangle_product_reference(url)
+    assert reference.retailer == "amazon"
+    assert reference.product_id == "B072MQ5BRX"
+
+
+def test_unwrangle_amazon_provider_uses_asin_and_country_code_without_zip(monkeypatch):
+    client = UnwrangleClient("test-key")
+    calls = []
+
+    def fake_request(platform, **params):
+        calls.append((platform, params))
+        return {"detail": {
+            "name": "Amazon Example",
+            "price": 391.95,
+            "currency": "USD",
+        }}
+
+    monkeypatch.setattr(client, "request", fake_request)
+    result = client.product("https://www.amazon.com/dp/B072MQ5BRX", zipcode="22901")
+    assert result == {"title": "Amazon Example", "price": 391.95, "currency": "USD"}
+    assert calls == [("amazon_detail", {"asin": "B072MQ5BRX", "country_code": "us"})]
+
+
+def test_unwrangle_amazon_provider_requires_a_valid_asin():
+    client = UnwrangleClient("test-key")
+    with pytest.raises(UnwrangleError, match="valid ASIN"):
+        client.product("https://www.amazon.com/some-product")
+
+
+def test_unwrangle_amazon_provider_errors_when_price_is_missing(monkeypatch):
+    client = UnwrangleClient("test-key")
+    monkeypatch.setattr(client, "request", lambda platform, **params: {
+        "detail": {"name": "Amazon Example", "currency": "USD"}
+    })
+    with pytest.raises(UnwrangleError, match="no price"):
+        client.product("https://www.amazon.com/dp/B072MQ5BRX")
+
+
+def test_unwrangle_ferguson_home_reference_and_product(monkeypatch):
+    url = "https://www.fergusonhome.com/kohler-k-2362-8/s560423?uid=165232"
+    reference = unwrangle_product_reference(url)
+    assert reference.retailer == "ferguson_home"
+
+    client = UnwrangleClient("test-key")
+    calls = []
+
+    def fake_request(platform, **params):
+        calls.append((platform, params))
+        return {"detail": {
+            "name": "Cimarron Pedestal Bathroom Sink",
+            "price": 382.45,
+            "currency": "USD",
+        }}
+
+    monkeypatch.setattr(client, "request", fake_request)
+    result = client.product(url)
+    assert result == {
+        "title": "Cimarron Pedestal Bathroom Sink",
+        "price": 382.45,
+        "currency": "USD",
+    }
+    assert calls == [("fergusonhome_detail", {"url": url})]
+
+
+def test_auto_provider_routes_ferguson_home_to_unwrangle(monkeypatch):
+    from utils.providers import fetch_product, providers_for_retailer
+    from utils.watchlist_io import source_for
+
+    url = "https://www.fergusonhome.com/kohler-k-2362-8/s560423"
+    calls = []
+
+    def fake_request(self, platform, **params):
+        calls.append((platform, params))
+        return {"detail": {"name": "Cimarron Sink", "price": 382.45, "currency": "USD"}}
+
+    monkeypatch.setenv("PRICE_CHECKER_API_PROVIDER", "auto")
+    monkeypatch.setenv("UNWRANGLE_API_KEY", "test-key")
+    monkeypatch.setattr(UnwrangleClient, "request", fake_request)
+    assert source_for(url) == "Ferguson Home"
+    assert providers_for_retailer("Ferguson Home") == ("unwrangle",)
+    result = fetch_product(
+        url,
+        mark_serpapi_usage_stale=lambda: None,
+        update_unwrangle_usage=lambda responses: None,
+        record_dev_api_responses=lambda *args: None,
+    )
+    assert result["price"] == 382.45
+    assert calls == [("fergusonhome_detail", {"url": url})]
 
 
 def test_lowes_unwrangle_extracts_bulk_product_discount(monkeypatch):
@@ -499,6 +683,52 @@ def test_watchlist_store_selection_is_saved_per_product(monkeypatch, tmp_path):
 
     response = app.test_client().get("/")
     assert b"Store 4638" in response.data
+
+
+def test_amazon_delivery_zip_is_saved_per_item_and_used_during_scan(monkeypatch, tmp_path):
+    from app.runtime import app, connect, init_db, refresh_product, source_for
+
+    monkeypatch.setattr("app.runtime.DATABASE_PATH", tmp_path / "amazon-zip.sqlite3")
+    init_db()
+    url = "https://www.amazon.com/dp/B072MQ5BRX"
+    assert source_for(url) == "Amazon"
+    with connect() as connection:
+        product_id = connection.execute(
+            "INSERT INTO products (list_id, user_id, url, source) VALUES ((SELECT list_id FROM list_members WHERE user_id = (SELECT id FROM users WHERE username = 'local')), (SELECT id FROM users WHERE username = 'local'), ?, ?)",
+            (url, source_for(url)),
+        ).lastrowid
+
+    client = app.test_client()
+    response = client.post("/stores/add", data={
+        "retailer": "Amazon",
+        "zipcode": "22901",
+    })
+    assert response.status_code == 302
+    with connect() as connection:
+        assert connection.execute(
+            "SELECT store_id, zipcode FROM stores WHERE retailer = 'Amazon'"
+        ).fetchone()[:] == ("22901", "22901")
+
+    response = client.post(f"/store/{product_id}", data={"store_id": "22901"})
+    assert response.status_code == 302
+    assert b"Delivery ZIP 22901" in client.get("/").data
+
+    with connect() as connection:
+        product = connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    fetch_arguments = []
+
+    def fake_fetch_product(product_url, **kwargs):
+        fetch_arguments.append((product_url, kwargs))
+        return {"price": 16.76, "currency": "USD"}
+
+    monkeypatch.setattr("app.runtime.fetch_product", fake_fetch_product)
+    refresh_product(product)
+    assert fetch_arguments == [(url, {
+        "store_id": "22901",
+        "zip_state": None,
+        "zipcode": "22901",
+        "provider": None,
+    })]
 
 
 def test_store_can_be_saved_with_only_store_number(monkeypatch, tmp_path):

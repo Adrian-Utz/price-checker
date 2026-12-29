@@ -14,7 +14,7 @@ ProductRefresh = Callable[[sqlite3.Row], None]
 """
 Here are the functions that form the scan workflow.
 
-Last Update: 10/19/2026
+Last Update: 12/29/2026
 Written on: 10/12/2026
 Written by: AJ Utz
 """
@@ -133,14 +133,16 @@ def refresh_product(
 	try:
 		zip_state = None
 		zipcode = None
-		if product["source"] == "Lowes" and product["store_id"]:
+		if product["source"] in {"Lowes", "Amazon", "amazon.com"} and product["store_id"]:
 			with connect() as connection:
 				store = connection.execute(
 					"SELECT zip_state, zipcode FROM stores WHERE list_id = ? AND retailer = ? AND store_id = ?",
 					(product["list_id"], product["source"], product["store_id"]),
 				).fetchone()
 			if store:
-				zip_state, zipcode = store["zip_state"], store["zipcode"]
+				zipcode = store["zipcode"]
+				if product["source"] == "Lowes":
+					zip_state = store["zip_state"]
 		result = fetch_product(
 			product["url"],
 			store_id=product["store_id"],

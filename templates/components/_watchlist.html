@@ -38,6 +38,7 @@ Written by: AJ Utz
             <!--As long as there is a product in the table show it on the watchlist.-->
             {% for product in products %}
             {% set list_stores = stores_by_list.get(product.list_id, {}) %}
+            {% set amazon_product = product.source in ['Amazon', 'amazon.com'] %}
             <tr>
                 <td><input type="checkbox" class="select-product" name="product_ids" value="{{ product.id }}" form="recheck-selected-form" aria-label="Select {{ product.title or product.url }}"></td>
                 <td>
@@ -53,7 +54,7 @@ Written by: AJ Utz
                 <td>
                     <button class="retailer-button" type="button" data-open-dialog="store-{{ product.id }}">{{ product.source }}</button>
                     {% set selected_store = (list_stores.get(product.source, []) | selectattr('store_id', 'equalto', product.store_id) | list | first) %}
-                    {% if selected_store %}<span class="store-number">Store {{ selected_store.store_id }} · {{ selected_store.name }}</span>{% elif product.store_id %}<span class="store-number">Store {{ product.store_id }}</span>{% else %}<span class="store-number muted">All stores</span>{% endif %}
+                    {% if selected_store %}<span class="store-number">{% if amazon_product %}Delivery ZIP {{ selected_store.zipcode }}{% else %}Store {{ selected_store.store_id }} · {{ selected_store.name }}{% endif %}</span>{% elif product.store_id %}<span class="store-number">{% if amazon_product %}Delivery ZIP {{ product.store_id }}{% else %}Store {{ product.store_id }}{% endif %}</span>{% else %}<span class="store-number muted">All stores</span>{% endif %}
                     {% if product.api_provider %}<span class="store-number">API: {{ product.api_provider }}</span>{% endif %}
                     <dialog class="history-modal store-modal" id="store-{{ product.id }}">
                         <div class="modal-header">
@@ -75,6 +76,7 @@ Written by: AJ Utz
                                 </select>
                                 <div class="modal-actions"><button type="submit">Save API</button></div>
                             </form>
+                            {% if product.source not in ['Ferguson Home', 'fergusonhome.com'] %}
                             <hr>
                             <form method="post" action="{{ url_for('set_store', product_id=product.id) }}">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -82,7 +84,7 @@ Written by: AJ Utz
                                 <select id="store-id-{{ product.id }}" name="store_id">
                                     <option value="">All stores</option>
                                     {% for store in list_stores.get(product.source, []) %}
-                                    <option value="{{ store.store_id }}" {% if product.store_id == store.store_id %}selected{% endif %}>{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}</option>
+                                    <option value="{{ store.store_id }}" {% if product.store_id == store.store_id %}selected{% endif %}>{% if amazon_product %}Delivery ZIP {{ store.zipcode }}{% else %}{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}{% endif %}</option>
                                     {% endfor %}
                                 </select>
                                 <div class="modal-actions"><button type="submit">Save store</button></div>
@@ -94,7 +96,7 @@ Written by: AJ Utz
                                 <p class="eyebrow">Manage saved stores</p>
                                 {% for store in saved_stores %}
                                 <div class="saved-store-row">
-                                    <span>{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}</span>
+                                    <span>{% if amazon_product %}Delivery ZIP {{ store.zipcode }}{% else %}{{ store.name }} · {{ store.location }} · Store {{ store.store_id }}{% endif %}</span>
                                     <form method="post" action="{{ url_for('remove_store', store_record_id=store.id) }}" data-confirm="Remove this saved store? Products assigned to it will switch to All stores.">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                         <button class="remove" type="submit" aria-label="Remove saved store {{ store.store_id }}">Remove</button>
@@ -108,9 +110,15 @@ Written by: AJ Utz
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                 <input type="hidden" name="retailer" value="{{ product.source }}">
                                 <input type="hidden" name="list_id" value="{{ product.list_id }}">
-                                <p class="eyebrow">Add saved store</p>
+                                <p class="eyebrow">{% if amazon_product %}Add delivery ZIP{% else %}Add saved store{% endif %}</p>
+                                {% if amazon_product %}
+                                <label for="store-zipcode-{{ product.id }}">Amazon delivery ZIP</label>
+                                <input id="store-zipcode-{{ product.id }}" name="zipcode" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="90210" required>
+                                <p class="help">Choose this saved ZIP on each Amazon item to filter delivery availability and pricing.</p>
+                                {% else %}
                                 <label for="store-number-{{ product.id }}">Store number</label>
                                 <input id="store-number-{{ product.id }}" name="store_id" inputmode="numeric" pattern="[0-9]*" placeholder="4638" required>
+                                {% endif %}
                                 {% if product.source == 'Lowes' %}
                                 <label for="store-zipcode-{{ product.id }}">ZIP code</label>
                                 <input id="store-zipcode-{{ product.id }}" name="zipcode" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="90210" required>
@@ -121,6 +129,7 @@ Written by: AJ Utz
                                 <p class="help">The store name and location will be filled in from the retailer response after the next successful check.</p>
                                 <div class="modal-actions"><button type="submit">Add store</button></div>
                             </form>
+                            {% endif %}
                         </div>
                     </dialog>
                 </td>

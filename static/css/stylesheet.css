@@ -6,6 +6,7 @@
     color-scheme: light;
     font-family: Georgia, serif;
     font-weight: 700;
+    
     --page-background: linear-gradient(90deg, #8f8f8f 0%, #b2b2b2 50%, #d6d6d6 100%);
     --text: #202820;
     --muted-text: #596257;

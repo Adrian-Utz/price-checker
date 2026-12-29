@@ -10,17 +10,19 @@ from urllib.request import urlopen
 
 """
 SerpApi API Currently Implemented:
-- Walmart
-- Home Depot
+- Walmart product
+- Home Depot product
+- Amazon product
 Planned:
-- Amazon
 - Lowe's
+- Target product
 
 Use SerpApi to fetch product information, and keep it in lists.
 The free version of SerpApi allows for 250 searches per month, you can comfortable search 57ish items per week, or 8 items a day.
 Lowe's product search might be added soon. The search engine was added recently.
+SerpApi uses a different way to search for amazon and target products. It uses the item's ASIN / TCIN instead of a link. Both can be found in the link.
 
-Last Update: 10/1/2026
+Last Update: 12/29/2026
 Written on: 7/27/2026
 Written by: AJ Utz
 """
@@ -221,7 +223,9 @@ def retailer_for(url: str) -> str:
         return "walmart"
     if host.endswith("homedepot.com"):
         return "home_depot"
-    raise SerpApiError("Only Walmart and Home Depot URLs are supported at this time.")
+    if host == "amazon.com" or host.endswith(".amazon.com"):
+        return "amazon"
+    raise SerpApiError("Only Walmart, Home Depot, and Amazon.com URLs are supported at this time.")
 
 
 def product_reference(url: str) -> ProductReference:
@@ -238,6 +242,21 @@ def product_reference(url: str) -> ProductReference:
                 product_id = parts[index + 2]
         product_id = product_id or query_values.get("product_id", [None])[0]
         name_parts = parts[parts.index("ip") + 1:index + 2] if "ip" in parts else parts
+    elif retailer == "amazon":
+        asin = query_values.get("asin", [None])[0]
+        if asin and re.fullmatch(r"[A-Z0-9]{10}", asin, re.IGNORECASE):
+            product_id = asin.upper()
+        for index, part in enumerate(parts):
+            if part.lower() in {"dp", "product"} and index + 1 < len(parts):
+                candidate = parts[index + 1]
+            elif [segment.lower() for segment in parts[index:index + 2]] == ["aw", "d"] and index + 2 < len(parts):
+                candidate = parts[index + 2]
+            else:
+                continue
+            if re.fullmatch(r"[A-Z0-9]{10}", candidate, re.IGNORECASE):
+                product_id = candidate.upper()
+                break
+        name_parts = []
     else:
         if "p" in parts:
             index = parts.index("p")
@@ -318,11 +337,32 @@ class SerpApiClient:
             "monthly_used": count(payload.get("this_month_usage")),
         }
 
-    def product(self, url: str, store_id: str | None = None) -> dict[str, object]:
+    def product(self, url: str, store_id: str | None = None, zipcode: str | None = None) -> dict[str, object]:
         reference = product_reference(url) #determine the retailer
         if reference.retailer == "walmart":
             return self.walmart_product(reference, store_id)
-        return self.home_depot_product(reference, store_id)
+        if reference.retailer == "home_depot":
+            return self.home_depot_product(reference, store_id)
+        return self.amazon_product(reference, zipcode)
+
+    def amazon_product(self, reference: ProductReference, zipcode: str | None = None) -> dict[str, object]:
+        if not reference.product_id:
+            raise SerpApiError("The Amazon.com URL does not contain a valid ASIN.")
+        parameters = {"asin": reference.product_id, "amazon_domain": "amazon.com"}
+        if zipcode and zipcode.strip():
+            parameters["delivery_zip"] = zipcode.strip()
+        payload = self.request("amazon_product", **parameters)
+        candidates = product_candidates(payload)
+        result = next((candidate for candidate in candidates if product_price(candidate) is not None), None)
+        if result is None:
+            keys = ", ".join(sorted(payload.keys())) or "no response fields"
+            raise SerpApiError(f"Amazon returned the product but no price. Response fields: {keys}.")
+        price = product_price(result)
+        return {
+            "title": result.get("title") or reference.query or reference.product_id,
+            "price": price,
+            "currency": result.get("currency", "USD"),
+        }
 
     def walmart_product(self, reference: ProductReference, store_id: str | None = None) -> dict[str, object]:
         #check if the product ID is available

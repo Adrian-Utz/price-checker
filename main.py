@@ -1,9 +1,15 @@
-from app.runtime import *
+from app.runtime import enforce_startup_requirements
+from app.runtime import serve
+from app.runtime import start_background_tasks
+from app.runtime import register_server
+from app.runtime import run_cli_command
+from app.runtime import app
+from app.runtime import SETTINGS
 
 """
 Main entry point into the program. 
 
-Last Update: 12/9/2026
+Last Update: 12/24/2026
 Written on: 7/27/2026
 Written by: AJ Utz
 """

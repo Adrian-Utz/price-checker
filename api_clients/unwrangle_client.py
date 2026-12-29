@@ -16,8 +16,10 @@ Unwrangle API Currently Implemented:
 - Lowes
 - Ace Hardware
 - Sams Club
-Planned:
 - Amazon
+- Ferguson Home
+Planned:
+- Target
 
 Use Unwrangle to fetch product information, and keep it in a list.
 Unwrangle currently does not have a monthly free version, only a free trial of 100 credits.
@@ -27,11 +29,13 @@ Walmart: 2.5 | 2
 Sams Club: 10
 Ace Hardware: 10 | 2
 Home Depot: 2.5 | 2
-Amazon: 10
+Amazon: 1
+Ferguson Home: 10
+Target: 2.5
 
 Written by: AJ Utz
 Written on: 8/26/2026
-Last Update: 10/9/2026
+Last Update: 12/29/2026
 """
 
 class UnwrangleError(RuntimeError):
@@ -178,7 +182,11 @@ def retailer_for(url: str) -> str:
         return "ace_hardware"
     if host.endswith("samsclub.com"):
         return "sams_club"
-    raise UnwrangleError("Only Walmart, Home Depot, Lowes, Ace Hardware, and Sams' Club URLs are supported at this time.")
+    if host.endswith("amazon.com"):
+        return "amazon"
+    if host == "fergusonhome.com" or host.endswith(".fergusonhome.com"):
+        return "ferguson_home"
+    raise UnwrangleError("Only Walmart, Home Depot, Lowes, Ace Hardware, Sams' Club, Amazon.com, and Ferguson Home URLs are supported at this time.")
 
 
 def product_reference(url: str) -> ProductReference:
@@ -195,6 +203,21 @@ def product_reference(url: str) -> ProductReference:
                 product_id = parts[index + 2]
         product_id = product_id or query_values.get("product_id", [None])[0] or query_values.get("item_id", [None])[0]
         name_parts = parts[parts.index("ip") + 1:index + 2] if "ip" in parts else parts
+    elif retailer == "amazon":
+        asin = query_values.get("asin", [None])[0]
+        if asin and re.fullmatch(r"[A-Z0-9]{10}", asin, re.IGNORECASE):
+            product_id = asin.upper()
+        for index, part in enumerate(parts):
+            if part.lower() in {"dp", "product"} and index + 1 < len(parts):
+                candidate = parts[index + 1]
+            elif [segment.lower() for segment in parts[index:index + 2]] == ["aw", "d"] and index + 2 < len(parts):
+                candidate = parts[index + 2]
+            else:
+                continue
+            if re.fullmatch(r"[A-Z0-9]{10}", candidate, re.IGNORECASE):
+                product_id = candidate.upper()
+                break
+        name_parts = []
     elif retailer == "ace_hardware":
         # https://www.acehardware.com/p/<sku_id> or /departments/.../<sku_id>
         if parts and re.fullmatch(r"\d+", parts[-1]):
@@ -286,6 +309,10 @@ class UnwrangleClient:
             return self.ace_hardware_detail(reference, url, store_id)
         elif reference.retailer == "sams_club":
             return self.sams_club_detail(reference, url) # Unwrangle doesn't have a store identifier for Sams Club
+        elif reference.retailer == "amazon":
+            return self.amazon_detail(reference)
+        elif reference.retailer == "ferguson_home":
+            return self.ferguson_home_detail(reference, url)
         raise UnwrangleError(f"Unsupported retailer: {reference.retailer}")
 
     @staticmethod
@@ -413,3 +440,29 @@ class UnwrangleClient:
         if bulk:
             product["bulk_price"], product["bulk_quantity"] = bulk
         return product
+
+    def amazon_detail(self, reference: ProductReference) -> dict[str, object]:
+        if not reference.product_id:
+            raise UnwrangleError("The Amazon.com URL does not contain a valid ASIN.")
+        payload = self.request("amazon_detail", asin=reference.product_id, country_code="us")
+        detail, price, _ = self._detail_and_price(payload)
+        if price is None:
+            keys = ", ".join(sorted(detail.keys())) or ", ".join(sorted(payload.keys())) or "no fields"
+            raise UnwrangleError(f"Amazon returned the product but no price. Fields: {keys}.")
+        return {
+            "title": detail.get("name") or detail.get("title") or reference.product_id,
+            "price": price,
+            "currency": detail.get("currency") or payload.get("currency") or "USD",
+        }
+
+    def ferguson_home_detail(self, reference: ProductReference, url: str) -> dict[str, object]:
+        payload = self.request("fergusonhome_detail", url=url)
+        detail, price, _ = self._detail_and_price(payload)
+        if price is None:
+            keys = ", ".join(sorted(detail.keys())) or ", ".join(sorted(payload.keys())) or "no fields"
+            raise UnwrangleError(f"Ferguson Home returned the product but no price. Fields: {keys}.")
+        return {
+            "title": detail.get("name") or detail.get("title") or reference.query,
+            "price": price,
+            "currency": detail.get("currency") or payload.get("currency") or "USD",
+        }

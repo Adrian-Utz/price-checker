@@ -17,7 +17,7 @@ from utils.providers import ITEM_PROVIDERS
 """
 Helper methods for watchlist importing and exporting. 
 
-Last Update: 10/26/2026
+Last Update: 12/29/2026
 Written on: 10/10/2026
 Written by: AJ Utz
 """
@@ -39,6 +39,10 @@ def source_for(url: str) -> str:
 		return "Ace Hardware"
 	if "samsclub" in host:
 		return "Sams Club"
+	if host == "amazon.com" or host.endswith(".amazon.com"):
+		return "Amazon"
+	if host == "fergusonhome.com" or host.endswith(".fergusonhome.com"):
+		return "Ferguson Home"
 	return host
 
 

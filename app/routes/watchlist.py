@@ -273,8 +273,13 @@ def add_store():
 	location = request.form.get("location", "").strip()
 	zip_state = request.form.get("zip_state", "").strip().upper()
 	zipcode = request.form.get("zipcode", "").strip()
-	if retailer not in {"Walmart", "Home Depot", "Lowes", "Ace Hardware"}:
+	is_amazon = retailer in {"Amazon", "amazon.com"}
+	if retailer not in {"Walmart", "Home Depot", "Lowes", "Ace Hardware", "Amazon", "amazon.com"}:
 		return redirect(url_for("index", message="Choose a supported retailer."))
+	if is_amazon:
+		if not re.fullmatch(r"\d{5}", zipcode):
+			return redirect(url_for("index", message="Amazon delivery locations need a 5-digit ZIP code."))
+		store_id = zipcode
 	if not store_id.isdigit():
 		return redirect(url_for("index", message="Store ID must contain digits only."))
 	if retailer == "Lowes":
@@ -282,9 +287,9 @@ def add_store():
 			return redirect(url_for("index", message="Lowes stores need a 5-digit ZIP code."))
 		if not re.fullmatch(r"[A-Z]{2}", zip_state):
 			return redirect(url_for("index", message="Lowes stores need a 2-letter state code."))
-	name = name or f"Store {store_id}"
+	name = name or (f"ZIP {zipcode}" if is_amazon else f"Store {store_id}")
 	# Show Location pending until the search. 
-	location = location or "Location pending"
+	location = location or ("Amazon delivery location" if is_amazon else "Location pending")
 	# Then once the search is run, check the search responce for the store name.
 	with runtime.connect() as connection:
 		member_lists = runtime.shared_lists.lists_for_user(connection, runtime.current_user_id())
@@ -350,9 +355,8 @@ def recheck_url(product_id: int):
 	if limited:
 		return limited
 	try:
-		with runtime.scheduled_scan_gate.user_operation():
-			with runtime.list_scan_lock_for(product["list_id"]):
-				runtime.refresh_product(product)
+		with runtime.scheduled_scan_gate.user_operation(), runtime.list_scan_lock_for(product["list_id"]):
+			runtime.refresh_product(product)
 	except runtime.BudgetExceeded as error:
 		return redirect(url_for("index", message=str(error)))
 	except runtime.ScheduledScanBusy:
